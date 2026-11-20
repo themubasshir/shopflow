@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Integer, cast, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import Principal, assert_counter_allowed
 from app.core.errors import ConflictError, InsufficientStockError, NotFoundError, ValidationError
@@ -24,8 +24,10 @@ from app.models import (
     InvoiceItem,
     Payment,
     Product,
+    ProductUnit,
 )
 from app.schemas.sales import InvoiceCreate, InvoiceCreateOut, InvoiceItemOut, PaymentOut
+from app.services.catalog import default_category
 from app.services.customers import get_customer
 from app.services.idempotency import fingerprint, reserve_request
 from app.services.loyalty_accounts import (
@@ -37,10 +39,28 @@ from app.services.loyalty_accounts import (
 )
 from app.services.receipts import capture_receipt_identity
 from app.services.receivables import OverpaymentError, check_credit_limit
-from app.services.stock import lock_products, plan_sale, post_stock
+from app.services.stock import (
+    WEIGHT_INPUT_UNITS,
+    WEIGHT_UNITS,
+    allows_fractional_quantity,
+    lock_products,
+    plan_sale,
+    post_stock,
+)
 
 MONEY_Q = Decimal("0.01")
-_DISCRETE_UNITS = {"piece", "pack", "strip", "box", "bottle", "sachet"}
+_KG_Q = Decimal("0.001")
+_MEASURE = {"kg": "kg", "gram": "g", "litre": "L", "ml": "mL"}
+_MEASURE_BN = {"kg": "কেজি", "gram": "গ্রাম", "litre": "লিটার", "ml": "মিলিলিটার"}
+
+
+def _measure(base_unit: str) -> str:
+    """Short display symbol for a weighed base unit ("kg" ⇒ "kg")."""
+    return _MEASURE.get((base_unit or "").lower(), base_unit or "")
+
+
+def _measure_bn(base_unit: str) -> str:
+    return _MEASURE_BN.get((base_unit or "").lower(), _measure(base_unit))
 
 
 def request_fingerprint(body: InvoiceCreate) -> str:
@@ -50,12 +70,27 @@ def request_fingerprint(body: InvoiceCreate) -> str:
         payload.pop("allow_due")
     if not body.redeem_points:
         payload.pop("redeem_points")
+    # Phase 4B fields were absent too: a cart with no override and no custom
+    # line must hash exactly as it did before these fields existed.
+    if not body.custom_items:
+        payload.pop("custom_items")
+    for line in payload.get("items", []):
+        if line.get("price_override") is None:
+            line.pop("price_override", None)
     return fingerprint(payload)
 
 
 def _price_items(
-    db: Session, shop_id: UUID, body: InvoiceCreate
+    db: Session, principal: Principal, body: InvoiceCreate
 ) -> tuple[list[tuple[Product, Decimal, InvoiceItem]], Decimal, Decimal, Decimal]:
+    shop_id = principal.shop_id
+    # Defence in depth: the public entry point checks these before reserving,
+    # but this function must also refuse if called directly.
+    if any(line.price_override is not None for line in body.items):
+        principal.require_write("sales:price_override")
+    if body.custom_items:
+        principal.require_write("sales:custom_item")
+
     product_ids = sorted({line.product_id for line in body.items})
     products = lock_products(db, shop_id, product_ids)
     for pid in product_ids:
@@ -64,16 +99,18 @@ def _price_items(
         if not products[pid].is_active:
             raise ValidationError("Product is not sellable", details={"product_id": str(pid)})
 
+    # Merging is keyed by unit *and* override so two lines of the same product
+    # sold at different agreed prices stay distinct, auditable lines.
     merged = defaultdict(lambda: (Decimal(0), Decimal(0)))
     for line in body.items:
-        key = (line.product_id, line.product_unit_id)
+        key = (line.product_id, line.product_unit_id, line.price_override)
         quantity, discount = merged[key]
         merged[key] = (quantity + line.quantity, discount + line.line_discount)
 
     items = []
     requested = defaultdict(Decimal)
     subtotal = line_discounts = eligible_total = Decimal("0.00")
-    for (pid, unit_id), (quantity, discount) in merged.items():
+    for (pid, unit_id, override), (quantity, discount) in merged.items():
         product = products[pid]
         unit = next((u for u in product.units if (u.id == unit_id if unit_id else u.is_base)), None)
         if unit is None:
@@ -83,13 +120,18 @@ def _price_items(
         base_qty = (quantity * unit.conversion_factor).quantize(Decimal("0.001"))
         if base_qty <= 0:
             raise ValidationError("Quantity is below the supported stock precision")
-        if product.unit in _DISCRETE_UNITS and base_qty != base_qty.to_integral_value():
+        if not allows_fractional_quantity(
+            product.unit
+        ) and base_qty != base_qty.to_integral_value():
             raise ValidationError(
                 "Fractional quantity is not allowed for this unit", details={"product_id": str(pid)}
             )
-        requested[pid] += base_qty
+        if product.is_stock_tracked:
+            requested[pid] += base_qty
 
-        raw_total = quantity * unit.selling_price
+        weighed = product.unit in WEIGHT_UNITS
+        unit_price = unit.selling_price if override is None else override.quantize(MONEY_Q)
+        raw_total = quantity * unit_price
         line_total = raw_total.quantize(MONEY_Q)
         if discount > min(raw_total, line_total):
             raise ValidationError(
@@ -118,9 +160,32 @@ def _price_items(
                         "unit_bn": unit.name_bn,
                         "position": len(items),
                         "base_quantity": str(base_qty),
+                        "base_unit": product.unit,
+                        "tracked": product.is_stock_tracked,
+                        # A weighed line prints as "2.500 kg x 60.00/kg", so
+                        # the recorded measure and price basis travel with it.
+                        **(
+                            {
+                                "measure_en": _measure(product.unit),
+                                "measure_bn": _measure_bn(product.unit),
+                                "price_basis_en": _measure(product.unit),
+                                "price_basis_bn": _measure_bn(product.unit),
+                                "weighed": True,
+                            }
+                            if weighed
+                            else {}
+                        ),
+                        **(
+                            {
+                                "price_override": str(unit_price),
+                                "catalogue_price": str(unit.selling_price),
+                            }
+                            if override is not None
+                            else {}
+                        ),
                     },
                     quantity=quantity,
-                    unit_price=unit.selling_price,
+                    unit_price=unit_price,
                     line_discount=discount,
                     tax_rate=product.tax_rate,
                     line_total=net,
@@ -128,6 +193,16 @@ def _price_items(
                 ),
             )
         )
+
+    # Custom weighed lines are priced in the same (product, base_qty, item)
+    # shape; the fourth element is the pre-discount gross that feeds subtotal.
+    for product, base_qty, custom_line, gross in _custom_weighed_items(
+        db, principal, body, start=len(items)
+    ):
+        items.append((product, base_qty, custom_line))
+        subtotal += gross
+        line_discounts += custom_line.line_discount
+        eligible_total += custom_line.loyalty_eligible_amount
 
     for pid, base_qty in requested.items():
         available = products[pid].stock_on_hand - products[pid].held_quantity
@@ -141,6 +216,222 @@ def _price_items(
                 },
             )
     return items, subtotal, line_discounts, eligible_total
+
+
+def _custom_weighed_items(
+    db: Session, principal: Principal, body: InvoiceCreate, *, start: int
+) -> list[tuple[Product, Decimal, InvoiceItem, Decimal]]:
+    """Price loose weighed items that have no catalog entry.
+
+    Each row becomes (or reuses) an untracked product so the invoice line keeps a
+    real ``product_id`` — returns, reconciliation and receipt snapshots all rely
+    on it — while posting no stock movement, so billing can never create
+    physical inventory or drive it negative.
+    """
+    if not body.custom_items:
+        return []
+    category = default_category(db, principal.shop_id, is_medicine=False)
+    priced = []
+    for offset, line in enumerate(body.custom_items):
+        factor = WEIGHT_INPUT_UNITS[line.weight_unit][1]
+        base_qty = (line.weight * factor).quantize(_KG_Q)
+        if base_qty <= 0:
+            raise ValidationError("Weight is below the supported precision")
+        price = line.price_per_kg.quantize(MONEY_Q)
+        raw_total = (base_qty * price).quantize(MONEY_Q)
+        if line.line_discount > raw_total:
+            raise ValidationError("Line discount exceeds line total")
+        product, unit = _loose_product(db, principal, category, line.name_en, line.name_bn, price)
+        net = raw_total - line.line_discount
+        priced.append(
+            (
+                product,
+                base_qty,
+                InvoiceItem(
+                    product_id=product.id,
+                    product_unit_id=unit.id,
+                    description=product.name_en,
+                    receipt_details={
+                        "name_bn": product.name_bn,
+                        "unit_en": _measure(product.unit),
+                        "unit_bn": _measure_bn(product.unit),
+                        "position": start + offset,
+                        "base_quantity": str(base_qty),
+                        "base_unit": product.unit,
+                        "tracked": False,
+                        "custom_item": True,
+                        "weighed": True,
+                        "measure_en": _measure(product.unit),
+                        "measure_bn": _measure_bn(product.unit),
+                        "price_basis_en": _measure(product.unit),
+                        "price_basis_bn": _measure_bn(product.unit),
+                        "entered_weight": str(line.weight),
+                        "entered_unit": line.weight_unit,
+                    },
+                    quantity=base_qty,
+                    unit_price=price,
+                    line_discount=line.line_discount,
+                    tax_rate=product.tax_rate,
+                    line_total=net,
+                    loyalty_eligible_amount=net if product.loyalty_eligible else Decimal("0.00"),
+                ),
+                # Pre-discount gross so the caller accumulates subtotal the same
+                # way it does for catalogue lines.
+                raw_total,
+            )
+        )
+    return priced
+
+
+def _loose_product(
+    db: Session,
+    principal: Principal,
+    category,
+    name_en: str,
+    name_bn: str | None,
+    price: Decimal,
+) -> tuple[Product, ProductUnit]:
+    """Find or create the untracked catalog row backing a loose weighed item.
+
+    Repeat sales of the same name reuse one row (so the catalog does not grow
+    per sale) and refresh its per-kg price, since a loose item's price is what
+    the cashier just agreed at the scale. Curated products are never touched
+    here — they keep the strict catalog:write path.
+    """
+    product = db.scalar(
+        select(Product)
+        .options(selectinload(Product.units))
+        .where(
+            Product.shop_id == principal.shop_id,
+            Product.is_stock_tracked.is_(False),
+            func.lower(Product.name_en) == name_en.strip().lower(),
+        )
+        .order_by(Product.created_at)
+        .limit(1)
+    )
+    if product is not None:
+        unit = next((u for u in product.units if u.is_base), None)
+        if unit is not None and unit.selling_price != price:
+            db.add(
+                AuditLog(
+                    shop_id=principal.shop_id,
+                    actor_user_id=principal.user_id,
+                    action="product.loose_reprice",
+                    entity_type="product",
+                    entity_id=product.id,
+                    before={"price_per_kg": str(unit.selling_price)},
+                    after={"price_per_kg": str(price)},
+                )
+            )
+            unit.selling_price = price
+        product.is_active = True
+        if name_bn:
+            product.name_bn = name_bn
+        db.flush()
+        return product, unit
+
+    product = Product(
+        shop_id=principal.shop_id,
+        category_id=category.id,
+        sku=f"LOOSE-{uuid4().hex[:10].upper()}",
+        name_en=name_en.strip(),
+        name_bn=(name_bn or name_en).strip(),
+        unit="kg",
+        is_medicine=False,
+        is_active=True,
+        is_stock_tracked=False,
+        loyalty_eligible=category.loyalty_eligible,
+        low_stock_threshold=Decimal("0"),
+        stock_on_hand=Decimal("0"),
+        held_quantity=Decimal("0"),
+    )
+    db.add(product)
+    db.flush()
+    unit = ProductUnit(
+        product_id=product.id,
+        name="kg",
+        name_bn="কেজি",
+        conversion_factor=Decimal("1"),
+        selling_price=price,
+        is_base=True,
+    )
+    db.add(unit)
+    db.flush()
+    db.add(
+        AuditLog(
+            shop_id=principal.shop_id,
+            actor_user_id=principal.user_id,
+            action="product.loose_create",
+            entity_type="product",
+            entity_id=product.id,
+            after={"name_en": product.name_en, "price_per_kg": str(price), "sku": product.sku},
+        )
+    )
+    return product, unit
+
+
+def _audit_weighed_lines(
+    db: Session,
+    principal: Principal,
+    invoice: Invoice,
+    items: list[tuple[Product, Decimal, InvoiceItem]],
+) -> None:
+    """Record every price override and custom weighed line on the invoice.
+
+    These are the two ways a bill can depart from catalogue pricing, so each is
+    written to the audit trail with the original and applied price. Stock
+    movement is deliberately absent for untracked lines: no movement is created,
+    so nothing here can mask an inventory change.
+    """
+    overrides = []
+    custom = []
+    for product, base_qty, item in items:
+        details = item.receipt_details or {}
+        if "price_override" in details:
+            overrides.append(
+                {
+                    "invoice_item_id": str(item.id),
+                    "product_id": str(product.id),
+                    "catalogue_price": details["catalogue_price"],
+                    "applied_price": details["price_override"],
+                    "quantity": str(item.quantity),
+                }
+            )
+        if details.get("custom_item"):
+            custom.append(
+                {
+                    "invoice_item_id": str(item.id),
+                    "product_id": str(product.id),
+                    "name": product.name_en,
+                    "weight_kg": str(base_qty),
+                    "entered_weight": details.get("entered_weight"),
+                    "entered_unit": details.get("entered_unit"),
+                    "price_per_kg": str(item.unit_price),
+                    "line_total": str(item.line_total),
+                }
+            )
+    if overrides:
+        db.add(
+            AuditLog(
+                shop_id=principal.shop_id,
+                actor_user_id=principal.user_id,
+                action="invoice.price_override",
+                entity_type="invoice",
+                entity_id=invoice.id,
+                after={"lines": overrides},
+            )
+        )
+    if custom:
+        db.add(
+            AuditLog(
+                shop_id=principal.shop_id,
+                actor_user_id=principal.user_id,
+                action="invoice.custom_item",
+                entity_type="invoice",
+                entity_id=invoice.id,
+                after={"lines": custom},
+            )
+        )
 
 
 def _next_invoice_number(db: Session, shop_id: UUID, finalized_at: datetime) -> str:
@@ -194,6 +485,12 @@ def finalize_invoice(
     assert_counter_allowed(principal, body.counter_id)
     if body.redeem_points:
         principal.require_write("loyalty:write")
+    # Fail fast on the two Phase 4B grants before reserving the request: a
+    # denied cashier must not consume an idempotency key.
+    if any(line.price_override is not None for line in body.items):
+        principal.require_write("sales:price_override")
+    if body.custom_items:
+        principal.require_write("sales:custom_item")
     try:
         result = _finalize_invoice(db, principal, body, idempotency_key)
         db.commit()
@@ -227,7 +524,7 @@ def _finalize_invoice(
         if not customer.is_active:
             raise NotFoundError("Active customer not found")
 
-    items, subtotal, line_discounts, eligible = _price_items(db, shop_id, body)
+    items, subtotal, line_discounts, eligible = _price_items(db, principal, body)
     finalized_at = datetime.now(UTC)
     allocations = plan_sale(db, shop_id, items, finalized_at)
     for (_, _, item), portions in zip(items, allocations, strict=True):
@@ -303,6 +600,10 @@ def _finalize_invoice(
     db.add(invoice)
     db.flush()
     for (product, base_qty, item), portions in zip(items, allocations, strict=True):
+        # Untracked loose items carry no inventory, so they post no movement —
+        # the invoice line stays the single auditable record of the sale.
+        if not product.is_stock_tracked:
+            continue
         for batch, quantity in portions or [(None, base_qty)]:
             post_stock(
                 db,
@@ -332,6 +633,7 @@ def _finalize_invoice(
     invoice.receipt_points_balance = account.points_balance if account else None
     if due:
         db.add(CustomerLedgerEntry(customer_id=customer.id, invoice_id=invoice.id, amount=due))
+    _audit_weighed_lines(db, principal, invoice, items)
     db.add(
         AuditLog(
             shop_id=shop_id,

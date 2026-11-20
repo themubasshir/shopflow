@@ -56,6 +56,7 @@ def dashboard(
         .where(
             Product.shop_id == shop_id,
             Product.is_active.is_(True),
+            Product.is_stock_tracked.is_(True),
             saleable <= Product.low_stock_threshold,
         )
         .order_by(saleable)

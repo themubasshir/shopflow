@@ -25,7 +25,7 @@ from app.schemas.catalog import (
 from app.schemas.common import Paginated
 from app.services import catalog as catalog_service
 from app.services.catalog import ImportParseError
-from app.services.stock import available_stock, shop_date
+from app.services.stock import WEIGHT_UNITS, available_stock, shop_date
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 
@@ -103,7 +103,9 @@ def list_products(
         )
         stmt = stmt.where(saleable > 0, func.coalesce(base_price, 0) > 0)
     if low_stock_only:
-        stmt = stmt.where(saleable <= Product.low_stock_threshold)
+        stmt = stmt.where(
+            Product.is_stock_tracked.is_(True), saleable <= Product.low_stock_threshold
+        )
     if view:
         base_price_sq = (
             select(ProductUnit.selling_price)
@@ -145,12 +147,17 @@ def list_products(
             unit=p.unit,
             is_medicine=p.is_medicine,
             is_active=p.is_active,
+            is_stock_tracked=p.is_stock_tracked,
             stock_on_hand=stock,
             low_stock_threshold=p.low_stock_threshold,
             price=price_map.get(p.id),
             category_name_en=c.name_en,
             category_name_bn=c.name_bn,
             loyalty_eligible=p.loyalty_eligible and c.loyalty_eligible,
+            # A weighed product is sold by weight in its base unit; the billing
+            # screen reads this to switch to the weight/keypad entry.
+            weighed=p.unit in WEIGHT_UNITS,
+            price_per_kg=price_map.get(p.id) if p.unit in WEIGHT_UNITS else None,
         )
         for p, c, stock in rows
     ]

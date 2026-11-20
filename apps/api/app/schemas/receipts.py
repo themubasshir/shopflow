@@ -55,6 +55,18 @@ class ReceiptLineIdentity(BaseModel):
     batch: str | None = None
     expiry: date | None = None
     batch_allocations: list[ReceiptBatchAllocation] = Field(default_factory=list)
+    # Phase 4B: a weighed line prints its measured quantity and the unit that
+    # price applies to — "2.500 kg x 60.00/kg = 150.00".
+    weighed: bool = False
+    measure_en: str | None = None
+    measure_bn: str | None = None
+    price_basis_en: str | None = None
+    price_basis_bn: str | None = None
+    entered_weight: Decimal | None = None
+    entered_unit: str | None = None
+    custom_item: bool = False
+    price_override: Decimal | None = None
+    catalogue_price: Decimal | None = None
 
 
 class ReceiptLine(ReceiptLineIdentity):

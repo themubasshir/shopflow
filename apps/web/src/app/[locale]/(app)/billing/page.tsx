@@ -1,5 +1,5 @@
 import { getLocale } from "next-intl/server";
-import { verifySession } from "@/lib/session";
+import { hasPermission, verifySession } from "@/lib/session";
 import { api } from "@/lib/api";
 import { BillingClient } from "./billing-client";
 import type { Locale } from "@/i18n/config";
@@ -26,6 +26,8 @@ export default async function BillingPage() {
       products={products?.items ?? []}
       counters={(counters ?? []).filter((c) => !session?.me.assigned_counter_ids || session.me.assigned_counter_ids.includes(c.id))}
       canRedeem={session?.me.permissions.includes("loyalty:write") ?? false}
+      canOverridePrice={session ? hasPermission(session.me, "sales:price_override") : false}
+      canCustomItem={session ? hasPermission(session.me, "sales:custom_item") : false}
       customers={customers?.items ?? []}
     />
   );

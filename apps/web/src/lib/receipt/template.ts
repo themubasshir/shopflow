@@ -88,11 +88,18 @@ export async function receiptHtml(receipt: InvoiceReceipt, language: ReceiptLang
     const batchLinks = item.batch_allocations?.map((batch) =>
       `<div class="meta">${label("batch")} ${html(batch.batch_number)} · ${label("expiry")} ${html(batch.expiry_date)} · ${html(batch.quantity.includes(".") ? batch.quantity.replace(/0+$/, "").replace(/\.$/, "") : batch.quantity)}</div>`
     ).join("");
+    // A weighed line states the measure and the unit its price applies to, so
+    // "2.500 kg × ৳60.00/kg" reads back exactly as it was weighed and agreed.
+    const measure = bilingual(item.measure_en, item.measure_bn, language);
+    const basis = bilingual(item.price_basis_en, item.price_basis_bn, language);
+    const per = basis ? `<span class="per">/${basis}</span>` : "";
+    const price = `${money(item.unit_price)}${per}`;
     return `<li class="item">
-      <div class="name">${bilingual(item.description, item.name_bn, language)}</div>
+      <div class="name">${bilingual(item.description, item.name_bn, language)}${item.custom_item ? `<span class="tag">${label("loose")}</span>` : ""}</div>
       ${batchLinks || (item.batch || item.expiry ? `<div class="meta">${item.batch ? label("batch") + " " + html(item.batch) : ""}${item.batch && item.expiry ? " · " : ""}${item.expiry ? label("expiry") + " " + html(item.expiry) : ""}</div>` : "")}
-      <div class="line"><div><span class="quantity">${html(storedQuantity)}</span>${unit ? " " + unit : ""} × <span class="quantity">${money(item.unit_price)}</span></div><strong class="quantity">${money(item.line_total)}</strong></div>
+      <div class="line"><div><span class="quantity">${html(storedQuantity)}</span>${measure ? " " + measure : unit ? " " + unit : ""} × <span class="quantity">${price}</span></div><strong class="quantity">${money(item.line_total)}</strong></div>
       ${nonzero(item.line_discount) ? `<div class="meta">${label("line_discount")} ${money(item.line_discount)}</div>` : ""}
+      ${item.price_override !== null && item.price_override !== undefined && item.catalogue_price && item.price_override !== item.catalogue_price ? `<div class="meta">${label("price_override")} · ${label("catalogue")} ${money(item.catalogue_price)}</div>` : ""}
     </li>`;
   }).join("");
   const tenders = receipt.payments.map((entry) =>
@@ -137,6 +144,8 @@ strong,.name{font-weight:700}
 ol{list-style:none;padding:0}
 .name{white-space:pre-line}
 .meta{font-size:2.8mm}
+.per{font-size:2.8mm}
+.tag{font-size:2.6mm;border:.2mm solid #000;border-radius:.6mm;padding:0 .8mm;margin-left:1mm;white-space:nowrap}
 .translation{display:block}
 .line .translation{display:inline}
 .line .translation::before{content:" / "}

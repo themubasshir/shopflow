@@ -629,7 +629,8 @@ def _row_to_write(
     )
 
 
-def _default_category(db: Session, shop_id: UUID, is_medicine: bool) -> Category:
+def default_category(db: Session, shop_id: UUID, is_medicine: bool) -> Category:
+    """The shop's default grocery/medicine category, created on first use."""
     slug = "medicine" if is_medicine else "grocery"
     cat = _category_by_slug(db, shop_id, slug)
     if cat is None:
@@ -649,6 +650,10 @@ def _default_category(db: Session, shop_id: UUID, is_medicine: bool) -> Category
         db.add(cat)
         db.flush()
     return cat
+
+
+# Kept for the MedEx importer and its tests, which predate the public name.
+_default_category = default_category
 
 
 def preview_import_rows(
@@ -799,7 +804,7 @@ def commit_import(
                     category_id = cat.id
 
                 write = _row_to_write(
-                    row, category_id, _default_category(db, principal.shop_id, row.is_medicine).id
+                    row, category_id, default_category(db, principal.shop_id, row.is_medicine).id
                 )
                 _validate_units(write.units, write.unit)
                 product = _insert_product(db, principal, write)

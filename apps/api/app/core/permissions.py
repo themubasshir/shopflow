@@ -16,6 +16,10 @@ from __future__ import annotations
 # billing/invoices/customers seen by a cashier at their counter
 SALES_READ = "sales:read"
 SALES_WRITE = "sales:write"
+# Phase 4B: selling a line at a price other than its catalogue price.
+SALES_PRICE_OVERRIDE = "sales:price_override"
+# Phase 4B: selling a weighed item that is not in the catalog (loose produce).
+SALES_CUSTOM_ITEM = "sales:custom_item"
 # product catalog
 CATALOG_READ = "catalog:read"
 CATALOG_WRITE = "catalog:write"
@@ -39,6 +43,8 @@ AUDIT_READ = "audit:read"
 ALL_PERMISSIONS: tuple[str, ...] = (
     SALES_READ,
     SALES_WRITE,
+    SALES_PRICE_OVERRIDE,
+    SALES_CUSTOM_ITEM,
     CATALOG_READ,
     CATALOG_WRITE,
     CUSTOMERS_READ,
@@ -60,6 +66,8 @@ OWNER_PERMISSIONS: tuple[str, ...] = ALL_PERMISSIONS
 MANAGER_PERMISSIONS: tuple[str, ...] = (
     SALES_READ,
     SALES_WRITE,
+    SALES_PRICE_OVERRIDE,
+    SALES_CUSTOM_ITEM,
     CATALOG_READ,
     CATALOG_WRITE,
     CUSTOMERS_READ,
@@ -78,8 +86,8 @@ CASHIER_PERMISSIONS: tuple[str, ...] = (
     CATALOG_READ,
     CUSTOMERS_READ,  # lookup only at the till
     LOYALTY_READ,
-    # No reports:read, catalog:write, customers:write, loyalty:write,
-    # or any :manage permission.
+    # No price override, no custom (non-catalog) items, no reports:read,
+    # catalog:write, customers:write, loyalty:write, or any :manage permission.
 )
 
 ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {

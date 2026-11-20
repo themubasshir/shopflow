@@ -9,6 +9,7 @@ const en = {
   legacy: "Legacy receipt · available details preserved at migration",
   unavailable: "Legacy receipt · sale-time branding unavailable",
   cash: "Cash", bkash: "bKash", nagad: "Nagad", card: "Card",
+  loose: "Loose", price_override: "Agreed price", catalogue: "Catalogue",
 };
 
 const bn: typeof en = {
@@ -22,6 +23,7 @@ const bn: typeof en = {
   legacy: "পুরোনো রসিদ · হালনাগাদের সময় সংরক্ষিত তথ্য",
   unavailable: "পুরোনো রসিদ · বিক্রয়ের সময়ের দোকানের তথ্য পাওয়া যায়নি",
   cash: "নগদ টাকা", bkash: "বিকাশ", nagad: "নগদ (Nagad)", card: "কার্ড",
+  loose: "খোলা ওজন", price_override: "নির্ধারিত দর", catalogue: "তালিকা দর",
 };
 
 export const receiptLabels = { en, bn };

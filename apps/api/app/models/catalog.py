@@ -80,6 +80,15 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     pack_size: Mapped[str | None] = mapped_column(String(64))
     is_medicine: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    is_stock_tracked: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
+        comment=(
+            "False only for loose weighed items created from the billing screen. "
+            "Their sales are auditable but post no stock movement."
+        ),
+    )
     loyalty_eligible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
@@ -114,6 +123,13 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("tax_rate >= 0 AND tax_rate <= 100", name="tax_rate_range"),
         CheckConstraint("low_stock_threshold >= 0", name="low_stock_threshold_non_negative"),
         CheckConstraint("stock_on_hand >= 0", name="stock_on_hand_non_negative"),
+        # Loose weighed items created at the till carry no inventory: their
+        # sales never move stock, so they must not hold any either.
+        CheckConstraint(
+            "is_stock_tracked OR (stock_on_hand = 0 AND held_quantity = 0)",
+            name="untracked_has_no_stock",
+        ),
+        CheckConstraint("is_stock_tracked OR NOT is_medicine", name="untracked_not_medicine"),
         Index("ix_products_shop_id_category_id", "shop_id", "category_id"),
         Index("ix_products_shop_id_is_active", "shop_id", "is_active"),
         Index("ix_products_name_en", "name_en"),

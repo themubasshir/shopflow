@@ -41,6 +41,7 @@ class ProductOut(ORMModel):
     unit: str
     is_medicine: bool
     is_active: bool
+    is_stock_tracked: bool = True
     stock_on_hand: Decimal
     low_stock_threshold: Decimal
     price: Decimal | None = None
@@ -48,6 +49,9 @@ class ProductOut(ORMModel):
     category_name_bn: str | None = None
     loyalty_eligible: bool = True
     nearest_expiry: date | None = None
+    # Phase 4B: how a weighed product is sold, and the per-kg reference price.
+    weighed: bool = False
+    price_per_kg: Decimal | None = None
 
 
 # --- Phase 2E-2: catalog management (write) -----------------------------------

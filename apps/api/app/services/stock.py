@@ -16,6 +16,27 @@ QUANTITY = Decimal("0.001")
 MAX_QUANTITY = Decimal("999999999.999")
 MAX_MONEY = Decimal("999999999999.99")
 DISCRETE_UNITS = {"piece", "pack", "strip", "box", "bottle", "sachet"}
+# Base units measured on a scale. Their quantities are stored to 3 decimal
+# places in the base unit (kg for weight, litre for volume), so 250 g is
+# 0.250 kg and 750 g is 0.750 kg — never a rounded whole number.
+WEIGHT_UNITS = {"kg", "gram", "litre", "ml"}
+# Input units a billing screen may offer for a weighed product, with the
+# factor that converts the entered amount into the product's base unit.
+WEIGHT_INPUT_UNITS: dict[str, tuple[str, Decimal]] = {
+    "kg": ("kg", Decimal("1")),
+    "gram": ("g", Decimal("0.001")),
+    "litre": ("L", Decimal("1")),
+    "ml": ("mL", Decimal("0.001")),
+}
+
+
+def allows_fractional_quantity(unit: str | None) -> bool:
+    """Whether a product whose base unit is ``unit`` may be sold in fractions.
+
+    Only discrete base units are indivisible. Medicines keep their existing
+    whole-unit rule because they use discrete base units (piece/tablet/strip…).
+    """
+    return (unit or "").strip().lower() not in DISCRETE_UNITS
 
 
 def inventory_access(principal: Principal, *, write: bool = False) -> None:

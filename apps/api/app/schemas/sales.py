@@ -31,6 +31,27 @@ class InvoiceItemOut(ORMModel):
     line_total: Decimal
 
 
+# --- Phase 4B: weight-based grocery billing ---------------------------------
+
+
+class CustomItemCreate(BaseModel):
+    """A loose weighed item that is not in the catalog.
+
+    The server creates (or reuses) an untracked product row so the line keeps a
+    real ``product_id`` — returns, reconciliation and receipt snapshots all
+    depend on it — but no stock movement is ever posted for it. Naming and
+    pricing are permission-gated and audited."""
+
+    name_en: str = Field(min_length=1, max_length=200)
+    name_bn: str | None = Field(default=None, max_length=200)
+    weight: Decimal = Field(gt=0, le=Decimal("999999.999"), decimal_places=3)
+    weight_unit: Literal["kg", "gram"] = "kg"
+    price_per_kg: Decimal = Field(ge=0, le=Decimal("999999.99"), decimal_places=2)
+    line_discount: Decimal = Field(
+        default=Decimal("0"), ge=0, le=Decimal("999999.99"), decimal_places=2
+    )
+
+
 PaymentStatus = Literal["paid", "partially_paid", "due"]
 
 
@@ -70,9 +91,17 @@ class InvoiceOut(InvoiceBalance):
 # --- Phase 2A: billing write path ------------------------------------------
 
 
+def _omit_default(schema: dict) -> None:
+    # Keep new request fields optional in openapi-typescript clients.
+    schema.pop("default", None)
+
+
 class InvoiceItemCreate(BaseModel):
     """One cart line. Prices are NEVER accepted from the client — the server
-    resolves the authoritative price from the product's sellable unit."""
+    resolves the authoritative price from the product's sellable unit.
+
+    The single exception is a weighed-item price override, which is explicitly
+    requested, permission-checked and audited (see ``price_override``)."""
 
     product_id: UUID
     product_unit_id: UUID | None = None
@@ -80,6 +109,17 @@ class InvoiceItemCreate(BaseModel):
     # Per-line discount in BDT, applied by the cashier. Bounded server-side.
     line_discount: Decimal = Field(
         default=Decimal("0"), ge=0, le=Decimal("999999.99"), decimal_places=2
+    )
+    # Phase 4B: an explicit selling price for one sellable unit, replacing the
+    # catalogue price. Requires ``sales:price_override`` and is recorded on the
+    # invoice line plus the audit log.
+    price_override: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=Decimal("999999.99"),
+        decimal_places=2,
+        description="Override the catalogue price for this unit. Requires sales:price_override.",
+        json_schema_extra=_omit_default,
     )
 
 
@@ -90,15 +130,19 @@ class PaymentCreate(BaseModel):
     reference: str | None = Field(default=None, max_length=120)
 
 
-def _omit_default(schema: dict) -> None:
-    # Keep new request fields optional in openapi-typescript clients.
-    schema.pop("default", None)
-
-
 class InvoiceCreate(BaseModel):
     counter_id: UUID
     customer_id: UUID | None = None
-    items: list[InvoiceItemCreate] = Field(min_length=1, max_length=200)
+    items: list[InvoiceItemCreate] = Field(default_factory=list, max_length=200)
+    custom_items: list[CustomItemCreate] = Field(
+        default_factory=list,
+        max_length=50,
+        description=(
+            "Loose weighed items sold without a catalog entry. Requires "
+            "sales:custom_item; each becomes an untracked product row."
+        ),
+        json_schema_extra=_omit_default,
+    )
     discount_total: Decimal = Field(default=Decimal("0"), ge=0, le=Decimal("999999.99"))
     payments: list[PaymentCreate] = Field(max_length=3)
     allow_due: bool = Field(
@@ -126,6 +170,8 @@ class InvoiceCreate(BaseModel):
     def payments_cover_total(self) -> InvoiceCreate:
         # Exact payment composition is validated again server-side once totals
         # are known; here we only guarantee well-formedness.
+        if not self.items and not self.custom_items:
+            raise ValueError("a bill needs at least one item")
         supplied = [p for p in self.payments if p.amount is not None]
         if supplied and len(supplied) != len(self.payments):
             raise ValueError("either all payments carry an amount or none do")

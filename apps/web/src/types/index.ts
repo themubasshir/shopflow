@@ -122,12 +122,15 @@ export interface ProductOut {
   unit: string;
   is_medicine: boolean;
   is_active: boolean;
+  is_stock_tracked?: boolean;
   stock_on_hand: string;
   low_stock_threshold: string;
   price: string | null;
   category_name_en: string | null;
   category_name_bn: string | null;
   loyalty_eligible: boolean;
+  weighed?: boolean;
+  price_per_kg?: string | null;
 }
 
 export type CustomerOut = components["schemas"]["CustomerOut"];
@@ -165,19 +168,8 @@ export interface CounterOut {
   is_active: boolean;
 }
 
-export interface InvoiceItemCreate {
-  product_id: string;
-  product_unit_id?: string | null;
-  quantity: string;
-  line_discount?: string;
-}
-
-export interface PaymentCreate {
-  method: "cash" | "bkash" | "nagad";
-  amount?: string | null;
-  reference?: string | null;
-}
-
+export type InvoiceItemCreate = components["schemas"]["InvoiceItemCreate"];
+export type CustomItemCreate = components["schemas"]["CustomItemCreate"];
 export type InvoiceCreate = components["schemas"]["InvoiceCreate"];
 
 export interface PaymentOut {

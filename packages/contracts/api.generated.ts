@@ -797,6 +797,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/medex/promotion/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Promotion Progress
+         * @description How many staged rows fall into each bulk-import classification.
+         */
+        get: operations["promotion_progress_api_v1_catalog_medex_promotion_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/medex/promotion/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Import
+         * @description Promote every ready, unambiguous staged medicine to a zero-stock,
+         *     unpriced product — idempotently and resumably.
+         */
+        post: operations["bulk_import_api_v1_catalog_medex_promotion_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invoices/{invoice_id}/returns": {
         parameters: {
             query?: never;
@@ -1706,6 +1747,69 @@ export interface components {
             /** File */
             file: string;
         };
+        /**
+         * BulkImportBody
+         * @description One bulk-promotion sweep. ``limit`` bounds the batch so a very large
+         *
+         *     catalog is imported in manageable, resumable transactions.
+         */
+        BulkImportBody: {
+            /**
+             * Limit
+             * @default 500
+             */
+            limit: number;
+        };
+        /** BulkImportOut */
+        BulkImportOut: {
+            /**
+             * Ready
+             * @default 0
+             */
+            ready: number;
+            /**
+             * Imported
+             * @default 0
+             */
+            imported: number;
+            /**
+             * Skipped Existing
+             * @default 0
+             */
+            skipped_existing: number;
+            /**
+             * Duplicates
+             * @default 0
+             */
+            duplicates: number;
+            /**
+             * Invalid
+             * @default 0
+             */
+            invalid: number;
+            /**
+             * Ambiguous
+             * @default 0
+             */
+            ambiguous: number;
+            /**
+             * Non Medicine
+             * @default 0
+             */
+            non_medicine: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Errors
+             * @default []
+             */
+            errors: {
+                [key: string]: unknown;
+            }[];
+        };
         /** CategoryManageOut */
         CategoryManageOut: {
             /**
@@ -2009,6 +2113,36 @@ export interface components {
             reason: string;
             /** Amount */
             amount: number | string;
+        };
+        /**
+         * CustomItemCreate
+         * @description A loose weighed item that is not in the catalog.
+         *
+         *     The server creates (or reuses) an untracked product row so the line keeps a
+         *     real ``product_id`` — returns, reconciliation and receipt snapshots all
+         *     depend on it — but no stock movement is ever posted for it. Naming and
+         *     pricing are permission-gated and audited.
+         */
+        CustomItemCreate: {
+            /** Name En */
+            name_en: string;
+            /** Name Bn */
+            name_bn?: string | null;
+            /** Weight */
+            weight: number | string;
+            /**
+             * Weight Unit
+             * @default kg
+             * @enum {string}
+             */
+            weight_unit: "kg" | "gram";
+            /** Price Per Kg */
+            price_per_kg: number | string;
+            /**
+             * Line Discount
+             * @default 0
+             */
+            line_discount: number | string;
         };
         /** CustomerBalanceOut */
         CustomerBalanceOut: {
@@ -2488,6 +2622,8 @@ export interface components {
             purchase_cost?: number | string | null;
             /** Retail Price */
             retail_price?: number | string | null;
+            /** Supplier Price */
+            supplier_price?: number | string | null;
             /**
              * Prescription Required
              * @default false
@@ -2589,7 +2725,12 @@ export interface components {
             /** Customer Id */
             customer_id?: string | null;
             /** Items */
-            items: components["schemas"]["InvoiceItemCreate"][];
+            items?: components["schemas"]["InvoiceItemCreate"][];
+            /**
+             * Custom Items
+             * @description Loose weighed items sold without a catalog entry. Requires sales:custom_item; each becomes an untracked product row.
+             */
+            custom_items?: components["schemas"]["CustomItemCreate"][];
             /**
              * Discount Total
              * @default 0
@@ -2670,6 +2811,9 @@ export interface components {
          * InvoiceItemCreate
          * @description One cart line. Prices are NEVER accepted from the client — the server
          *     resolves the authoritative price from the product's sellable unit.
+         *
+         *     The single exception is a weighed-item price override, which is explicitly
+         *     requested, permission-checked and audited (see ``price_override``).
          */
         InvoiceItemCreate: {
             /**
@@ -2686,6 +2830,11 @@ export interface components {
              * @default 0
              */
             line_discount: number | string;
+            /**
+             * Price Override
+             * @description Override the catalogue price for this unit. Requires sales:price_override.
+             */
+            price_override?: number | string | null;
         };
         /** InvoiceItemOut */
         InvoiceItemOut: {
@@ -3004,6 +3153,8 @@ export interface components {
             purchase_cost?: number | string | null;
             /** Retail Price */
             retail_price?: number | string | null;
+            /** Supplier Price */
+            supplier_price?: number | string | null;
             /**
              * Prescription Required
              * @default false
@@ -3033,6 +3184,8 @@ export interface components {
             purchase_cost?: string | null;
             /** Retail Price */
             retail_price?: string | null;
+            /** Supplier Price */
+            supplier_price?: string | null;
             /**
              * Prescription Required
              * @default false
@@ -3494,6 +3647,11 @@ export interface components {
             is_medicine: boolean;
             /** Is Active */
             is_active: boolean;
+            /**
+             * Is Stock Tracked
+             * @default true
+             */
+            is_stock_tracked: boolean;
             /** Stock On Hand */
             stock_on_hand: string;
             /** Low Stock Threshold */
@@ -3511,6 +3669,13 @@ export interface components {
             loyalty_eligible: boolean;
             /** Nearest Expiry */
             nearest_expiry?: string | null;
+            /**
+             * Weighed
+             * @default false
+             */
+            weighed: boolean;
+            /** Price Per Kg */
+            price_per_kg?: string | null;
             /**
              * Category Id
              * Format: uuid
@@ -3591,6 +3756,8 @@ export interface components {
             purchase_cost?: string | null;
             /** Retail Price */
             retail_price?: string | null;
+            /** Supplier Price */
+            supplier_price?: string | null;
             /**
              * Prescription Required
              * @default false
@@ -3618,6 +3785,11 @@ export interface components {
             is_medicine: boolean;
             /** Is Active */
             is_active: boolean;
+            /**
+             * Is Stock Tracked
+             * @default true
+             */
+            is_stock_tracked: boolean;
             /** Stock On Hand */
             stock_on_hand: string;
             /** Low Stock Threshold */
@@ -3635,6 +3807,13 @@ export interface components {
             loyalty_eligible: boolean;
             /** Nearest Expiry */
             nearest_expiry?: string | null;
+            /**
+             * Weighed
+             * @default false
+             */
+            weighed: boolean;
+            /** Price Per Kg */
+            price_per_kg?: string | null;
         };
         /** ProductStateWrite */
         ProductStateWrite: {
@@ -3767,6 +3946,44 @@ export interface components {
             /** Units */
             units: components["schemas"]["ProductUnitWrite"][];
             medicine?: components["schemas"]["MedicineWrite-Input"] | null;
+        };
+        /** PromotionProgressOut */
+        PromotionProgressOut: {
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Ready
+             * @default 0
+             */
+            ready: number;
+            /**
+             * Imported
+             * @default 0
+             */
+            imported: number;
+            /**
+             * Duplicates
+             * @default 0
+             */
+            duplicates: number;
+            /**
+             * Invalid
+             * @default 0
+             */
+            invalid: number;
+            /**
+             * Ambiguous
+             * @default 0
+             */
+            ambiguous: number;
+            /**
+             * Non Medicine
+             * @default 0
+             */
+            non_medicine: number;
         };
         /** PurchaseCreditsOut */
         PurchaseCreditsOut: {
@@ -3962,6 +4179,32 @@ export interface components {
             expiry?: string | null;
             /** Batch Allocations */
             batch_allocations?: components["schemas"]["ReceiptBatchAllocation"][];
+            /**
+             * Weighed
+             * @default false
+             */
+            weighed: boolean;
+            /** Measure En */
+            measure_en?: string | null;
+            /** Measure Bn */
+            measure_bn?: string | null;
+            /** Price Basis En */
+            price_basis_en?: string | null;
+            /** Price Basis Bn */
+            price_basis_bn?: string | null;
+            /** Entered Weight */
+            entered_weight?: string | null;
+            /** Entered Unit */
+            entered_unit?: string | null;
+            /**
+             * Custom Item
+             * @default false
+             */
+            custom_item: boolean;
+            /** Price Override */
+            price_override?: string | null;
+            /** Catalogue Price */
+            catalogue_price?: string | null;
             /** Description */
             description: string;
             /** Quantity */
@@ -4895,6 +5138,9 @@ export interface operations {
                 category_id?: string | null;
                 medicine_only?: boolean;
                 low_stock_only?: boolean;
+                sellable?: boolean;
+                /** @description Catalog view: in_stock | out_of_stock | missing_price | medicine */
+                view?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -6388,6 +6634,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promotion_progress_api_v1_catalog_medex_promotion_progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionProgressOut"];
+                };
+            };
+        };
+    };
+    bulk_import_api_v1_catalog_medex_promotion_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkImportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkImportOut"];
                 };
             };
             /** @description Validation Error */
