@@ -2,7 +2,8 @@
   "app": {
     "name": "ShopFlow",
     "tagline": "Pharmacy & Grocery",
-    "demoBadge": "Demo data"
+    "demoBadge": "Demo data",
+    "version": "v{version}"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -194,7 +195,9 @@
     "grocery": "Grocery",
     "expiry": "Expiry",
     "batch": "Batch",
-    "days": "days"
+    "days": "days",
+    "manageStock": "Manage stock",
+    "actions": "Actions"
   },
   "products": {
     "title": "Product Catalog",
@@ -257,6 +260,7 @@
     "deleteConfirm": "Delete this product permanently?",
     "deleteYes": "Yes, delete",
     "deleting": "Deleting…",
+    "manageStock": "Manage stock",
     "errors": {
       "field": "This field is required or invalid",
       "duplicate": "SKU or barcode already exists",
@@ -322,6 +326,86 @@
       "outOfStock": "Out of stock",
       "missingPrice": "Missing price",
       "medicines": "Medicines"
+    },
+    "openingImport": {
+      "title": "Opening stock import",
+      "subtitle": "Load starting quantities for existing products from CSV or Excel",
+      "choose": "Choose CSV or XLSX file",
+      "downloadTemplate": "Download Excel template",
+      "limits": "Up to 2 MB and 5,000 rows. Rows must match an existing SKU — this never creates products.",
+      "uploading": "Checking the file…",
+      "committing": "Posting stock…",
+      "commit": "Post opening stock",
+      "total": "Rows found",
+      "valid": "Valid",
+      "invalid": "Invalid",
+      "duplicate": "Duplicate",
+      "conflict": "Already stocked",
+      "mustBeClean": "Fix every row before posting. Nothing is saved until the whole file is valid.",
+      "row": "Row",
+      "product": "Product",
+      "quantity": "Quantity",
+      "status": "Status",
+      "detail": "Detail",
+      "result": "Opening stock posted",
+      "posted": "Posted",
+      "requested": "Requested",
+      "statuses": {
+        "valid": "Valid",
+        "invalid": "Invalid",
+        "duplicate": "Duplicate",
+        "conflict": "Already stocked"
+      },
+      "errors": {
+        "file": "Choose a valid .csv or .xlsx file (max 2 MB)",
+        "invalid": "Some rows are not valid. Check the file and try again.",
+        "unknown": "Import failed. Please try again."
+      }
+    }
+  },
+  "manageStock": {
+    "title": "Manage stock",
+    "close": "Close",
+    "current": "Current stock",
+    "threshold": "Low-stock level",
+    "untracked": "This product is not stock-tracked, so it cannot hold a quantity. Turn on stock tracking in the product details first.",
+    "mode": {
+      "opening": "Opening stock",
+      "count": "Correct count"
+    },
+    "modeHint": {
+      "opening": "Use once, when the product first enters your shelf. It records the stock you already own without creating a purchase or supplier due.",
+      "count": "After a shelf check, enter what you actually counted. The difference is recorded as an adjustment, not as a sale."
+    },
+    "quantityIn": "Quantity ({unit})",
+    "countedIn": "Counted quantity ({unit})",
+    "countHint": "Enter the quantity you physically counted. The ledger records the difference automatically.",
+    "unitCost": "Unit cost ({currency})",
+    "costHint": "Optional. Leave blank if the cost is unknown — the stock is then treated as unvalued, never guessed.",
+    "batches": "Batches",
+    "addBatch": "Add batch",
+    "removeBatch": "Remove",
+    "batchNumber": "Batch number",
+    "batch": "Batch",
+    "batchHint": "A medicine's stock belongs to a batch — pick the one you counted.",
+    "noBatches": "No batch holds stock yet",
+    "expiry": "Expiry",
+    "manufacture": "Manufactured",
+    "reason": "Reason",
+    "reasonPlaceholder": "e.g. Opening stock at shop launch",
+    "saving": "Saving…",
+    "postOpening": "Post opening stock",
+    "saveCount": "Save count",
+    "cancel": "Cancel",
+    "savedTitle": "Stock updated",
+    "newStock": "New stock",
+    "errors": {
+      "untracked": "This product does not track stock.",
+      "quantity": "Enter a quantity.",
+      "batch": "Choose the batch you counted.",
+      "batches": "Add at least one batch with a quantity.",
+      "invalid": "The API rejected these values. Check the quantity, unit and batch details.",
+      "unknown": "Could not save the stock. Please try again."
     }
   },
   "customers": {

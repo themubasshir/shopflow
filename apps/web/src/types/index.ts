@@ -26,6 +26,21 @@ export type ImportCommit = components["schemas"]["ImportCommit"];
 export type ImportCommitRow = components["schemas"]["ImportCommitRow"];
 export type ImportReport = components["schemas"]["ImportReport"];
 
+// ---- Phase 4C: opening stock, counts, bulk opening import --------------------
+export type OpeningStockWrite = components["schemas"]["OpeningStockWrite"];
+export type OpeningStockResult = components["schemas"]["OpeningStockResult"];
+export type OpeningBatchLine = components["schemas"]["OpeningBatchLine"];
+export type OpeningBatchResult = components["schemas"]["OpeningBatchResult"];
+export type CountCorrectionWrite = components["schemas"]["CountCorrectionWrite"];
+export type OpeningImportRow = components["schemas"]["OpeningImportRow-Output"];
+export type OpeningImportPreview = components["schemas"]["OpeningImportPreview"];
+export type OpeningImportPreviewRow = components["schemas"]["OpeningImportPreviewRow"];
+export type OpeningImportRowError = components["schemas"]["OpeningImportRowError"];
+export type OpeningImportCommit = components["schemas"]["OpeningImportCommit"];
+export type OpeningImportReport = components["schemas"]["OpeningImportReport"];
+export type OpeningImportResultRow = components["schemas"]["OpeningImportResultRow"];
+export type ShopIdentity = components["schemas"]["ShopOut"];
+
 export interface Paginated<T> {
   items: T[];
   total: number;
@@ -131,6 +146,14 @@ export interface ProductOut {
   loyalty_eligible: boolean;
   weighed?: boolean;
   price_per_kg?: string | null;
+  // Phase 4C: pharmacy identity shown and searched in the catalog list.
+  brand_name?: string | null;
+  generic_name?: string | null;
+  strength?: string | null;
+  dosage_form?: string | null;
+  manufacturer?: string | null;
+  pack_size?: string | null;
+  prescription_required?: boolean;
 }
 
 export type CustomerOut = components["schemas"]["CustomerOut"];

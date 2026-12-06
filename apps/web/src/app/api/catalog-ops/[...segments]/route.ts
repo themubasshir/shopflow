@@ -1,8 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { apiBase } from "@/lib/api-base";
 import { readSessionToken } from "@/lib/session";
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001/api/v1";
 
 /**
  * Catalog write-path proxy. Forwards product / category / import calls to the
@@ -43,7 +41,7 @@ async function forward(
     body = await request.text();
   }
 
-  const res = await fetch(`${API_BASE}/${path}${request.nextUrl.search}`, {
+  const res = await fetch(`${apiBase()}/${path}${request.nextUrl.search}`, {
     method: request.method,
     headers,
     body,

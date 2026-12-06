@@ -52,6 +52,14 @@ class ProductOut(ORMModel):
     # Phase 4B: how a weighed product is sold, and the per-kg reference price.
     weighed: bool = False
     price_per_kg: Decimal | None = None
+    # Phase 4C: pharmacy identity shown in the catalog list + searched server-side.
+    brand_name: str | None = None
+    generic_name: str | None = None
+    strength: str | None = None
+    dosage_form: str | None = None
+    manufacturer: str | None = None
+    pack_size: str | None = None
+    prescription_required: bool = False
 
 
 # --- Phase 2E-2: catalog management (write) -----------------------------------

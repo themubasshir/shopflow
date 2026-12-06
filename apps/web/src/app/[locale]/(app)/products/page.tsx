@@ -52,6 +52,7 @@ export default async function ProductsPage({
     api.categories().catch(() => []),
     canWrite ? api.categoriesManage().catch(() => []) : Promise.resolve([]),
   ]);
+  const shop = await api.shop().catch(() => null);
 
   return (
     <ProductsClient
@@ -67,6 +68,7 @@ export default async function ProductsPage({
       pageSizeOptions={[...PAGE_SIZE_OPTIONS]}
       categories={categories}
       categoriesManage={categoriesManage}
+      shop={shop}
     />
   );
 }

@@ -8,6 +8,7 @@ import { formatBDT, formatQuantity, localizedName } from "@/lib/format";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ManageStockButton } from "@/components/inventory/manage-stock-button";
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +18,14 @@ export default async function InventoryPage({ params }: { params: Promise<{ loca
   const tStates = await getTranslations({ locale, namespace: "states" });
 
   const operations = await getTranslations({ locale, namespace: "inventoryOps" });
-  const [products, categories, session] = await Promise.all([
+  const [products, categories, session, shop] = await Promise.all([
     api.products({ limit: 100 }).catch(() => null),
     api.categories().catch(() => []),
     verifySession(),
+    api.shop().catch(() => null),
   ]);
+
+  const canWrite = session ? hasPermission(session.me, "catalog:write") : false;
 
   const stockStatus = (p: { stock_on_hand: string; low_stock_threshold: string }) => {
     const stock = parseFloat(p.stock_on_hand);
@@ -63,6 +67,7 @@ export default async function InventoryPage({ params }: { params: Promise<{ loca
                   <th className="px-4 py-3 font-medium">{t("stock")}</th>
                   <th className="px-4 py-3 font-medium">{t("price")}</th>
                   <th className="px-4 py-3 font-medium">{t("status")}</th>
+                  {canWrite && <th className="px-4 py-3 font-medium">{t("actions")}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--color-border)]">
@@ -92,6 +97,16 @@ export default async function InventoryPage({ params }: { params: Promise<{ loca
                       <td className="px-4 py-3">
                         <Badge variant={status.variant}>{status.label}</Badge>
                       </td>
+                      {canWrite && (
+                        <td className="px-4 py-3">
+                          {/* Hidden for untracked loose items: the API rejects
+                              opening stock for them, so offering the button
+                              would only produce a 422. */}
+                          {p.is_stock_tracked !== false && (
+                            <ManageStockButton product={p} shop={shop} />
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

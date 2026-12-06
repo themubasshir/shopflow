@@ -21,8 +21,14 @@ def discrepancies(
         ),
         products_scoped AS (SELECT * FROM products WHERE shop_id = :shop),
         batches AS (SELECT * FROM medicine_batches WHERE shop_id = :shop),
+        -- `moves` stays inline: it is referenced by per-row subqueries that each
+        -- want a handful of rows, and the planner pushes those predicates down
+        -- efficiently. `lots` is different — it joins `products_scoped`, so
+        -- leaving it inline makes every valuation subquery re-scan that join
+        -- once per product (quadratic: ~35M estimated cost at 22k products).
+        -- Materialising it reads the join once instead.
         moves AS NOT MATERIALIZED (SELECT * FROM stock_movements WHERE shop_id = :shop),
-        lots AS NOT MATERIALIZED (
+        lots AS MATERIALIZED (
             SELECT l.* FROM stock_lots l JOIN products_scoped p ON p.id = l.product_id
         ),
         purchases_scoped AS (SELECT * FROM purchases WHERE shop_id = :shop),

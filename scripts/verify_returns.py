@@ -340,6 +340,9 @@ def main():
             DATABASE_URL=url,
             ENVIRONMENT="test",
             DEMO_MODE="false",
+            # The web build bakes its API address in at build time, so the
+            # running server is pointed at the throwaway API explicitly.
+            SHOPFLOW_API_URL=api_url + "/api/v1",
             NEXT_PUBLIC_API_URL=api_url + "/api/v1",
             SHOPFLOW_WEB_ORIGIN=origin,
             NEXT_TELEMETRY_DISABLED="1",

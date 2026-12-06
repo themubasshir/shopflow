@@ -1,10 +1,8 @@
 import { readSessionToken } from "@/lib/session";
+import { apiBase } from "@/lib/api-base";
 import { ApiError } from "@/lib/api-client";
 
 export { ApiError, fieldErrors, newIdempotencyKey } from "@/lib/api-client";
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001/api/v1";
 
 /**
  * Server-side request helper. The JWT lives in an httpOnly cookie, so only
@@ -12,7 +10,7 @@ const API_BASE =
  */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await readSessionToken();
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -70,6 +68,9 @@ export const api = {
   invoices: (query = new URLSearchParams()) => request<import("@/types").Paginated<import("@/types").InvoiceOut>>("/invoices?" + query),
   invoiceReceipt: (id: string) => request<import("@/types").InvoiceReceipt>(`/invoices/${encodeURIComponent(id)}/receipt`),
   receiptSettings: () => request<import("@/types").ReceiptSettings>("/settings/receipts"),
+  // The shop's own configured identity — replaces the hardcoded "Demo data"
+  // badge the sidebar used to render in production.
+  shop: () => request<import("@/types").ShopIdentity>("/shop"),
 
   // ---- Phase 2D-2: print agent render grants --------------------------------
   // Server-to-server: the web layer exchanges a verified render grant for the

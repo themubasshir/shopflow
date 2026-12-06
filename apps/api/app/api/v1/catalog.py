@@ -3,12 +3,12 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_authenticated_principal, get_principal
 from app.db.session import get_db
-from app.models import Category, Product, ProductUnit
+from app.models import Category, MedicineDetail, Product, ProductUnit
 from app.schemas.catalog import (
     CategoryManageOut,
     CategoryOut,
@@ -59,7 +59,13 @@ def list_categories(
 def list_products(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
-    q: str | None = Query(default=None, description="Name, SKU, alias or barcode"),
+    q: str | None = Query(
+        default=None,
+        description=(
+            "Search across name (EN/BN), SKU, alias, barcode and — for medicines — "
+            "brand, generic, strength and manufacturer"
+        ),
+    ),
     category_id: str | None = Query(default=None),
     medicine_only: bool = False,
     low_stock_only: bool = False,
@@ -73,20 +79,39 @@ def list_products(
 ) -> Paginated[ProductOut]:
     saleable = available_stock(shop_date(db, principal.shop_id))
     stmt = (
-        select(Product, Category, saleable)
+        select(Product, Category, saleable, MedicineDetail)
         .join(Category, Product.category_id == Category.id)
+        .outerjoin(MedicineDetail, MedicineDetail.product_id == Product.id)
         .where(Product.shop_id == principal.shop_id, Product.is_active.is_(True))
     )
     if q:
-        like = f"%{q.lower()}%"
+        # Trigram indexes are built on the bare columns, so the predicate must be
+        # a plain ILIKE — wrapping the column in lower() makes the expression
+        # opaque to the index and forces a sequential scan. `icontains` emits
+        # ``col ILIKE '%' || :q || '%'`` and escapes % and _ in user input.
+        term = q.strip()
         alias = func.unnest(Product.search_aliases).table_valued("alias")
+        # `unnest` yields an untyped column, so cast it before using a string
+        # operator — otherwise SQLAlchemy deprecates the operator and the type is
+        # opaque to the planner.
+        alias_value = cast(alias.column, String)
         stmt = stmt.where(
             or_(
-                func.lower(Product.name_en).like(like),
-                func.lower(Product.sku).like(like),
-                func.lower(Product.name_bn).like(like),
-                func.lower(Product.barcode).like(like),
-                select(1).select_from(alias).where(func.lower(alias.column).like(like)).exists(),
+                Product.name_en.icontains(term, autoescape=True),
+                Product.sku.icontains(term, autoescape=True),
+                Product.name_bn.icontains(term, autoescape=True),
+                Product.barcode.icontains(term, autoescape=True),
+                # Pharmacy attributes shown in the catalog row. Searching them
+                # server-side keeps the ~21.7k-row medicine table out of the
+                # browser; the trigram indexes from b4f7c2d9e6a1 keep it fast.
+                MedicineDetail.brand_name.icontains(term, autoescape=True),
+                MedicineDetail.generic_name.icontains(term, autoescape=True),
+                MedicineDetail.strength.icontains(term, autoescape=True),
+                MedicineDetail.manufacturer.icontains(term, autoescape=True),
+                select(1)
+                .select_from(alias)
+                .where(alias_value.icontains(term, autoescape=True))
+                .exists(),
             )
         )
     if medicine_only:
@@ -127,7 +152,7 @@ def list_products(
     rows = db.execute(stmt.order_by(Product.name_en).limit(limit).offset(offset)).all()
 
     # Pull the base unit price for display.
-    product_ids = [p.id for p, _, _ in rows]
+    product_ids = [p.id for p, _, _, _ in rows]
     price_map = {}
     if product_ids:
         for unit in db.execute(
@@ -158,8 +183,17 @@ def list_products(
             # screen reads this to switch to the weight/keypad entry.
             weighed=p.unit in WEIGHT_UNITS,
             price_per_kg=price_map.get(p.id) if p.unit in WEIGHT_UNITS else None,
+            # Pharmacy identity for the catalog row — distinct from the display
+            # name, which is often a brand + strength abbreviation.
+            brand_name=medicine.brand_name if medicine else None,
+            generic_name=medicine.generic_name if medicine else None,
+            strength=medicine.strength if medicine else None,
+            dosage_form=medicine.dosage_form if medicine else None,
+            manufacturer=medicine.manufacturer if medicine else None,
+            pack_size=(medicine.pack_size if medicine else None) or p.pack_size,
+            prescription_required=medicine.prescription_required if medicine else False,
         )
-        for p, c, stock in rows
+        for p, c, stock, medicine in rows
     ]
     return Paginated(items=items, total=total, limit=limit, offset=offset)
 

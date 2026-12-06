@@ -22,12 +22,14 @@ from app.api.v1 import (
     health,
     inventory,
     medex,
+    opening,
     printing,
     purchasing,
     receipts,
     reports,
     returns,
     sales,
+    shop,
 )
 from app.core.config import settings
 from app.core.errors import AppError
@@ -141,12 +143,14 @@ def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
 
 app.include_router(health.router, prefix=settings.api_v1_prefix)
 app.include_router(auth.router, prefix=settings.api_v1_prefix)
+app.include_router(shop.router, prefix=settings.api_v1_prefix)
 app.include_router(reports.router, prefix=settings.api_v1_prefix)
 app.include_router(catalog.router, prefix=settings.api_v1_prefix)
 app.include_router(sales.router, prefix=settings.api_v1_prefix)
 app.include_router(receipts.router, prefix=settings.api_v1_prefix)
 app.include_router(purchasing.router, prefix=settings.api_v1_prefix)
 app.include_router(inventory.router, prefix=settings.api_v1_prefix)
+app.include_router(opening.router, prefix=settings.api_v1_prefix)
 app.include_router(medex.router, prefix=settings.api_v1_prefix)
 app.include_router(returns.router, prefix=settings.api_v1_prefix)
 app.include_router(customers.router, prefix=settings.api_v1_prefix)

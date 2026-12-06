@@ -96,6 +96,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/shop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Shop */
+        get: operations["current_shop_api_v1_shop_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reports/dashboard": {
         parameters: {
             query?: never;
@@ -635,6 +652,91 @@ export interface paths {
         /** Threshold */
         put: operations["threshold_api_v1_inventory_products__product_id__threshold_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/opening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Opening */
+        post: operations["post_opening_api_v1_inventory_opening_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Count */
+        post: operations["post_count_api_v1_inventory_counts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/opening/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Template */
+        get: operations["download_template_api_v1_inventory_opening_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/opening/imports/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Import */
+        post: operations["preview_import_api_v1_inventory_opening_imports_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/opening/imports/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit Import */
+        post: operations["commit_import_api_v1_inventory_opening_imports_commit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1747,6 +1849,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_preview_import_api_v1_inventory_opening_imports_preview_post */
+        Body_preview_import_api_v1_inventory_opening_imports_preview_post: {
+            /** File */
+            file: string;
+        };
         /**
          * BulkImportBody
          * @description One bulk-promotion sweep. ``limit`` bounds the batch so a very large
@@ -1950,6 +2057,27 @@ export interface components {
             paper_width_mm: number;
             /** Has Cutter */
             has_cutter: boolean;
+        };
+        /**
+         * CountCorrectionWrite
+         * @description Reconcile physical stock to a counted value.
+         *
+         *     ``counted_quantity`` is the **absolute** physical quantity found on the
+         *     shelf, not a delta. The service posts the difference as an ``adjustment``
+         *     movement and records before/after in the audit trail.
+         */
+        CountCorrectionWrite: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Batch Id */
+            batch_id?: string | null;
+            /** Counted Quantity */
+            counted_quantity: number | string;
+            /** Reason */
+            reason: string;
         };
         /** CounterActivity */
         CounterActivity: {
@@ -3224,6 +3352,279 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * OpeningBatchLine
+         * @description One medicine batch being introduced as opening stock.
+         *
+         *     ``quantity`` is in the product's base unit. ``unit_cost`` is the **actual
+         *     purchase cost per base unit** supplied by the owner — never inferred from
+         *     MRP. ``batch_number`` + ``expiry_date`` identify the batch; a second line
+         *     with the same pair is a conflicting duplicate and is rejected.
+         */
+        OpeningBatchLine: {
+            /** Batch Number */
+            batch_number: string;
+            /**
+             * Expiry Date
+             * Format: date
+             */
+            expiry_date: string;
+            /** Manufacture Date */
+            manufacture_date?: string | null;
+            /** Quantity */
+            quantity: number | string;
+            /** Unit Cost */
+            unit_cost?: number | string | null;
+        };
+        /** OpeningBatchResult */
+        OpeningBatchResult: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Batch Number */
+            batch_number: string;
+            /**
+             * Expiry Date
+             * Format: date
+             */
+            expiry_date: string;
+            /** Quantity */
+            quantity: string;
+        };
+        /**
+         * OpeningImportCommit
+         * @description Confirmed rows from a clean preview.
+         *
+         *     The server re-validates every row against the live catalog at commit time —
+         *     the preview is advisory. Any row that is no longer valid aborts the whole
+         *     commit so a bulk import is never partially applied.
+         */
+        OpeningImportCommit: {
+            /** Filename */
+            filename: string;
+            /** Rows */
+            rows: components["schemas"]["OpeningImportRow-Input"][];
+        };
+        /** OpeningImportPreview */
+        OpeningImportPreview: {
+            /** Filename */
+            filename: string;
+            /** Total Rows */
+            total_rows: number;
+            /** Valid Count */
+            valid_count: number;
+            /** Invalid Count */
+            invalid_count: number;
+            /** Duplicate Count */
+            duplicate_count: number;
+            /** Conflict Count */
+            conflict_count: number;
+            /** Rows */
+            rows: components["schemas"]["OpeningImportPreviewRow"][];
+            /** Can Commit */
+            can_commit: boolean;
+        };
+        /**
+         * OpeningImportPreviewRow
+         * @description One parsed row with its classification.
+         *
+         *     ``status`` is one of:
+         *     * ``valid``    — will post a new opening balance
+         *     * ``invalid``  — fails validation (shown with errors, never posted)
+         *     * ``duplicate``— the same SKU appears more than once in the file
+         *     * ``conflict`` — posting it would collide with live stock (e.g. an
+         *                      opening row for a medicine with existing batches that the
+         *                      row does not account for, or a batch whose number/expiry
+         *                      already exists with different data)
+         */
+        OpeningImportPreviewRow: {
+            /** Row */
+            row: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "valid" | "invalid" | "duplicate" | "conflict";
+            /** Sku */
+            sku?: string | null;
+            /** Product Name */
+            product_name?: string | null;
+            /** Product Name Bn */
+            product_name_bn?: string | null;
+            /** Base Unit */
+            base_unit?: string | null;
+            /** Base Quantity */
+            base_quantity?: string | null;
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["OpeningImportRowError"][];
+            data?: components["schemas"]["OpeningImportRow-Output"] | null;
+        };
+        /** OpeningImportReport */
+        OpeningImportReport: {
+            /** Filename */
+            filename: string;
+            /** Requested */
+            requested: number;
+            /** Posted */
+            posted: number;
+            /** Errors */
+            errors: number;
+            /** Results */
+            results: components["schemas"]["OpeningImportResultRow"][];
+        };
+        /** OpeningImportResultRow */
+        OpeningImportResultRow: {
+            /** Row */
+            row: number;
+            /** Sku */
+            sku: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "posted" | "error";
+            /** Detail */
+            detail?: string | null;
+            /** Product Id */
+            product_id?: string | null;
+            /** Movement Reference */
+            movement_reference?: string | null;
+        };
+        /**
+         * OpeningImportRow
+         * @description A normalized opening-stock row parsed from the uploaded spreadsheet.
+         *
+         *     ``sku`` is matched **exactly** against the catalog. ``quantity`` is in the
+         *     product's base unit; for weighed products ``input_unit`` says how the value
+         *     was entered (kg/gram) so the parser can convert to kg before validation.
+         */
+        "OpeningImportRow-Input": {
+            /** Row */
+            row: number;
+            /** Sku */
+            sku: string;
+            /** Quantity */
+            quantity: number | string;
+            /** Input Unit */
+            input_unit?: string | null;
+            /** Batch Number */
+            batch_number?: string | null;
+            /** Expiry Date */
+            expiry_date?: string | null;
+            /** Manufacture Date */
+            manufacture_date?: string | null;
+            /** Unit Cost */
+            unit_cost?: number | string | null;
+            /** Note */
+            note?: string | null;
+        };
+        /**
+         * OpeningImportRow
+         * @description A normalized opening-stock row parsed from the uploaded spreadsheet.
+         *
+         *     ``sku`` is matched **exactly** against the catalog. ``quantity`` is in the
+         *     product's base unit; for weighed products ``input_unit`` says how the value
+         *     was entered (kg/gram) so the parser can convert to kg before validation.
+         */
+        "OpeningImportRow-Output": {
+            /** Row */
+            row: number;
+            /** Sku */
+            sku: string;
+            /** Quantity */
+            quantity: string;
+            /** Input Unit */
+            input_unit?: string | null;
+            /** Batch Number */
+            batch_number?: string | null;
+            /** Expiry Date */
+            expiry_date?: string | null;
+            /** Manufacture Date */
+            manufacture_date?: string | null;
+            /** Unit Cost */
+            unit_cost?: string | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** OpeningImportRowError */
+        OpeningImportRowError: {
+            /** Row */
+            row: number;
+            /** Field */
+            field?: string | null;
+            /** Message */
+            message: string;
+        };
+        /**
+         * OpeningStockResult
+         * @description Result mirrors ``StockValue`` plus the audit reference and the batches
+         *     that were created or topped up, so the UI can show what changed.
+         */
+        OpeningStockResult: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity On Hand */
+            quantity_on_hand: string;
+            /** Held Quantity */
+            held_quantity: string;
+            /** Available */
+            available: string;
+            /** Ledger Quantity */
+            ledger_quantity: string;
+            /** Value */
+            value: string;
+            /** Unvalued Quantity */
+            unvalued_quantity: string;
+            /** Low Stock Threshold */
+            low_stock_threshold: string;
+            /**
+             * Reference Id
+             * Format: uuid
+             */
+            reference_id: string;
+            /**
+             * Movement Type
+             * @default opening
+             * @constant
+             */
+            movement_type: "opening";
+            /**
+             * Batches
+             * @default []
+             */
+            batches: components["schemas"]["OpeningBatchResult"][];
+        };
+        /**
+         * OpeningStockWrite
+         * @description Post opening inventory for one product.
+         *
+         *     A product is either a plain tracked product (``quantity`` at product level)
+         *     or a medicine (one or more ``batches``, whose quantities sum to the product
+         *     total). Untracked loose items can never receive opening stock.
+         */
+        OpeningStockWrite: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity?: number | string | null;
+            /** Unit Cost */
+            unit_cost?: number | string | null;
+            /** Batches */
+            batches?: components["schemas"]["OpeningBatchLine"][];
+            /** Reason */
+            reason: string;
+        };
         /** Paginated[BatchOut] */
         Paginated_BatchOut_: {
             /** Items */
@@ -3676,6 +4077,23 @@ export interface components {
             weighed: boolean;
             /** Price Per Kg */
             price_per_kg?: string | null;
+            /** Brand Name */
+            brand_name?: string | null;
+            /** Generic Name */
+            generic_name?: string | null;
+            /** Strength */
+            strength?: string | null;
+            /** Dosage Form */
+            dosage_form?: string | null;
+            /** Manufacturer */
+            manufacturer?: string | null;
+            /** Pack Size */
+            pack_size?: string | null;
+            /**
+             * Prescription Required
+             * @default false
+             */
+            prescription_required: boolean;
             /**
              * Category Id
              * Format: uuid
@@ -3686,8 +4104,6 @@ export interface components {
              * @default []
              */
             search_aliases: string[];
-            /** Pack Size */
-            pack_size?: string | null;
             /**
              * Tax Rate
              * @default 0
@@ -3814,6 +4230,23 @@ export interface components {
             weighed: boolean;
             /** Price Per Kg */
             price_per_kg?: string | null;
+            /** Brand Name */
+            brand_name?: string | null;
+            /** Generic Name */
+            generic_name?: string | null;
+            /** Strength */
+            strength?: string | null;
+            /** Dosage Form */
+            dosage_form?: string | null;
+            /** Manufacturer */
+            manufacturer?: string | null;
+            /** Pack Size */
+            pack_size?: string | null;
+            /**
+             * Prescription Required
+             * @default false
+             */
+            prescription_required: boolean;
         };
         /** ProductStateWrite */
         ProductStateWrite: {
@@ -4565,6 +4998,31 @@ export interface components {
             /** Invoice Count */
             invoice_count: number;
         };
+        /** ShopOut */
+        ShopOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name En */
+            name_en: string;
+            /** Name Bn */
+            name_bn: string;
+            /** Slug */
+            slug: string;
+            /** Currency */
+            currency: string;
+            /** Timezone */
+            timezone: string;
+            /** Is Demo */
+            is_demo: boolean;
+            /**
+             * Counters
+             * @default []
+             */
+            counters: components["schemas"]["CounterOut"][];
+        };
         /** SourceOut */
         SourceOut: {
             /**
@@ -5057,6 +5515,26 @@ export interface operations {
             };
         };
     };
+    current_shop_api_v1_shop_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopOut"];
+                };
+            };
+        };
+    };
     dashboard_api_v1_reports_dashboard_get: {
         parameters: {
             query?: never;
@@ -5133,7 +5611,7 @@ export interface operations {
     list_products_api_v1_catalog_products_get: {
         parameters: {
             query?: {
-                /** @description Name, SKU, alias or barcode */
+                /** @description Search across name (EN/BN), SKU, alias, barcode and — for medicines — brand, generic, strength and manufacturer */
                 q?: string | null;
                 category_id?: string | null;
                 medicine_only?: boolean;
@@ -6374,6 +6852,164 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StockValue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_opening_api_v1_inventory_opening_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpeningStockWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningStockResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_count_api_v1_inventory_counts_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CountCorrectionWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockValue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_template_api_v1_inventory_opening_template_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    preview_import_api_v1_inventory_opening_imports_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_import_api_v1_inventory_opening_imports_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningImportPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_import_api_v1_inventory_opening_imports_commit_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpeningImportCommit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningImportReport"];
                 };
             };
             /** @description Validation Error */

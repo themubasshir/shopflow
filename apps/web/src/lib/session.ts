@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
+import { apiBase } from "@/lib/api-base";
 
 /**
  * Session cookie holding the API's JWT. It is httpOnly and server-only so the
@@ -7,9 +8,6 @@ import { cookies } from "next/headers";
  * /api/* route handlers, which attach the Authorization header.
  */
 export const SESSION_COOKIE = "shopflow_token";
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001/api/v1";
 
 /** Lifecycle helper shared by the login/logout route handler and server pages. */
 export async function readSessionToken(): Promise<string | null> {
@@ -51,7 +49,7 @@ export const verifySession = cache(async (): Promise<Session | null> => {
   const token = await readSessionToken();
   if (!token) return null;
   try {
-    const res = await fetch(`${API_BASE}/auth/me`, {
+    const res = await fetch(`${apiBase()}/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });

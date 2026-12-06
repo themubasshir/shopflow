@@ -1,9 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
+import { apiBase } from "@/lib/api-base";
 import { SESSION_COOKIE, readSessionToken } from "@/lib/session";
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001/api/v1";
 
 /**
  * POST /api/auth — body: { action, ... }.
@@ -22,7 +20,7 @@ export async function POST(request: NextRequest) {
     if (token) {
       // Best-effort upstream revoke; the cookie is cleared regardless so the
       // browser is signed out even if the API is unreachable.
-      await fetch(`${API_BASE}/auth/logout`, {
+      await fetch(`${apiBase()}/auth/logout`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -40,7 +38,7 @@ export async function POST(request: NextRequest) {
         { status: 401 },
       );
     }
-    const res = await fetch(`${API_BASE}/auth/password`, {
+    const res = await fetch(`${apiBase()}/auth/password`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -76,7 +74,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const res = await fetch(`${API_BASE}/auth/login`, {
+  const res = await fetch(`${apiBase()}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),

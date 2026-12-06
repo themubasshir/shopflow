@@ -65,7 +65,13 @@ try {
       // list should show the new product after a search.
       await page.goto(origin + "/" + locale + "/products?q=" + sku);
       await page.waitForLoadState("networkidle");
-      await page.getByText(new RegExp(sku)).first().waitFor({ timeout: 15000 });
+      // Scoped to a visible row: a streamed navigation leaves the pre-render in
+      // the DOM, so a bare text match can resolve to that stale hidden copy.
+      await page
+        .locator("ul > li:visible")
+        .filter({ hasText: sku })
+        .first()
+        .waitFor({ timeout: 15000 });
       await page.screenshot({ path: join(output, `products-${locale}-${width}.png`), animations: "disabled" });
       proof.push({ locale, width, sku, product: createdBody.id });
       console.log(`${locale} ${width}px: product created via UI and listed`);

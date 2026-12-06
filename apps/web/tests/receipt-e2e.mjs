@@ -151,6 +151,10 @@ try {
   await page.goto(origin + "/en/billing");
   await page.getByRole("searchbox", { name: /Search products/ }).fill(data.goods_sku);
   await page.locator(`[data-sku="${data.goods_sku}"]`).click();
+  // The fixture's goods product is sold by the kilogram, so tapping it opens the
+  // weight keypad rather than adding a unit — weight must be entered explicitly.
+  await page.getByTestId("weight-input").fill("1");
+  await page.getByTestId("add-weighed").click();
   await buttons(page, "Finalize Bill").click();
   const bill = page.waitForResponse((response) => response.url().endsWith("/api/billing/invoices"));
   await buttons(page, "Confirm invoice").click();

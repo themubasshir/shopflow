@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { api, ApiError } from "@/lib/api";
+import { apiBase } from "@/lib/api-base";
 import { receiptLanguage } from "@/lib/receipt/paper";
 import { renderReceiptPdf } from "@/lib/receipt/pdf";
 import { receiptHtml } from "@/lib/receipt/template";
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
   let claims: GrantClaims;
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001/api/v1"}/print/grants/verify`,
+      `${apiBase()}/print/grants/verify`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },

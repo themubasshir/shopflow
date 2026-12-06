@@ -36,7 +36,11 @@ depends_on: str | None = None
 
 _NEW_PERMISSIONS = ("sales:price_override", "sales:custom_item")
 # Owners and managers may override a price or sell a loose item; cashiers may not.
-_PRIVILEGED_ROLES = "code IN ('owner', 'manager')"
+# ``is_system`` is REQUIRED: a shop may create a custom role whose code happens to
+# be 'owner' or 'manager', and granting it billing privileges it never asked for
+# would be a silent privilege escalation. The seeded system roles are the only
+# rows this backfill may touch.
+_PRIVILEGED_ROLES = "code IN ('owner', 'manager') AND is_system"
 
 
 def upgrade() -> None:

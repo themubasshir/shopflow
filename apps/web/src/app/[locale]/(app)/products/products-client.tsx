@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslations } from "next-intl";
 import {
+  Boxes,
   ChevronLeft,
   ChevronRight,
   PackagePlus,
@@ -26,6 +27,8 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatBDT, formatQuantity, localizedName } from "@/lib/format";
+import { ManageStockDialog } from "@/components/inventory/manage-stock-dialog";
+import { OpeningImportTab } from "./opening-import-tab";
 import type {
   CategoryManageOut,
   CategoryOut,
@@ -36,9 +39,10 @@ import type {
   ProductOut,
   ProductUnitWrite,
   ProductWrite,
+  ShopIdentity,
 } from "@/types";
 
-type Tab = "products" | "categories" | "import";
+type Tab = "products" | "categories" | "import" | "opening";
 
 export function ProductsClient({
   locale,
@@ -53,6 +57,7 @@ export function ProductsClient({
   pageSizeOptions = [25, 50, 100, 200],
   categories,
   categoriesManage,
+  shop,
 }: {
   locale: string;
   canWrite: boolean;
@@ -66,17 +71,19 @@ export function ProductsClient({
   pageSizeOptions?: number[];
   categories: CategoryOut[];
   categoriesManage: CategoryManageOut[];
+  shop: ShopIdentity | null;
 }) {
   const t = useTranslations("products");
   const router = useRouter();
   const [tab, setTab] = useState<Tab>(
-    (["products", "categories", "import"] as const).includes(initialTab as Tab)
+    (["products", "categories", "import", "opening"] as const).includes(initialTab as Tab)
       ? (initialTab as Tab)
       : "products",
   );
   const [query, setQuery] = useState(initialQuery);
   const [view, setView] = useState(initialView);
   const [editing, setEditing] = useState<ProductDetailOut | "new" | null>(null);
+  const [stockTarget, setStockTarget] = useState<ProductOut | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [busyDelete, setBusyDelete] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
@@ -119,6 +126,7 @@ export function ProductsClient({
   const tabs: { key: Tab; label: string; writeOnly?: boolean }[] = [
     { key: "products", label: t("title") },
     { key: "categories", label: t("categories.title"), writeOnly: true },
+    { key: "opening", label: t("openingImport.title"), writeOnly: true },
     { key: "import", label: t("import.title"), writeOnly: true },
   ];
 
@@ -206,19 +214,33 @@ export function ProductsClient({
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-[var(--color-ink)]">
                         {localizedName(p.name_en, p.name_bn, locale)}
+                        {p.strength ? (
+                          <span className="ml-1 font-normal text-[var(--color-muted-foreground)]">
+                            {p.strength}
+                          </span>
+                        ) : null}
                       </p>
-                      <p className="text-xs text-[var(--color-muted-foreground)]">
+                      <p className="truncate text-xs text-[var(--color-muted-foreground)]">
                         {p.sku}
                         {p.barcode ? ` · ${p.barcode}` : ""}
                         {" · "}
                         {localizedName(p.category_name_en, p.category_name_bn, locale)}
                       </p>
+                      {/* Pharmacy identity: the generic name and maker are what
+                          a counter clerk actually recognises a medicine by. */}
+                      {(p.generic_name || p.brand_name || p.manufacturer) && (
+                        <p className="truncate text-xs text-[var(--color-muted-foreground)]">
+                          {[p.brand_name, p.generic_name, p.manufacturer]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-3">
+                    <div className="flex shrink-0 items-center gap-2">
                       <div className="text-right">
                         <p className="text-sm font-semibold">{formatBDT(p.price, locale)}</p>
                         <p className="text-xs text-[var(--color-muted-foreground)]">
-                          {t("stock")}: {formatQuantity(p.stock_on_hand, locale)}
+                          {t("stock")}: {formatQuantity(p.stock_on_hand, locale)} {p.unit}
                         </p>
                       </div>
                       <Badge variant={p.is_medicine ? "warning" : "default"}>
@@ -227,6 +249,16 @@ export function ProductsClient({
                       <Badge variant={p.is_active ? "success" : "danger"}>
                         {p.is_active ? t("active") : t("inactive")}
                       </Badge>
+                      {canWrite && p.is_active && p.is_stock_tracked !== false && (
+                        <button
+                          className={secondaryButton}
+                          onClick={() => setStockTarget(p)}
+                          aria-label={t("manageStock")}
+                          title={t("manageStock")}
+                        >
+                          <Boxes size={15} aria-hidden="true" />
+                        </button>
+                      )}
                       {canWrite && (
                         <button
                           className={secondaryButton}
@@ -299,6 +331,8 @@ export function ProductsClient({
         <CategoriesTab categories={categoriesManage} />
       )}
 
+      {tab === "opening" && canWrite && <OpeningImportTab />}
+
       {tab === "import" && canWrite && <ImportTab />}
 
       {editing !== null && (
@@ -310,6 +344,15 @@ export function ProductsClient({
             setEditing(null);
             router.refresh();
           }}
+        />
+      )}
+
+      {stockTarget !== null && (
+        <ManageStockDialog
+          product={stockTarget}
+          shop={shop}
+          onClose={() => setStockTarget(null)}
+          onSaved={() => router.refresh()}
         />
       )}
     </div>

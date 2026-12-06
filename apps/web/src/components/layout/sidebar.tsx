@@ -4,6 +4,8 @@ import { NavItem } from "./nav-item";
 import { hasPermission } from "@/lib/session";
 import type { Me } from "@/lib/session";
 import type { Locale } from "@/i18n/config";
+import { APP_VERSION } from "@/lib/app-version";
+import type { ShopIdentity } from "@/types";
 
 /**
  * Nav model. `permission` is the API permission required to see the item; when
@@ -22,13 +24,30 @@ const ITEMS: { key: string; href: string; permission?: string }[] = [
   { key: "settings", href: "/settings" },
 ];
 
-export async function Sidebar({ locale, me }: { locale: Locale; me: Me }) {
+export async function Sidebar({
+  locale,
+  me,
+  shop,
+}: {
+  locale: Locale;
+  me: Me;
+  shop: ShopIdentity | null;
+}) {
   const t = await getTranslations({ locale, namespace: "nav" });
   const tApp = await getTranslations({ locale, namespace: "app" });
 
   const items = ITEMS.filter(
     (item) => !item.permission || hasPermission(me, item.permission),
   );
+
+  // The shop's own name, not the product name — a production deployment must
+  // never read as "ShopFlow demo data". Falls back to the product name only
+  // when the identity call failed.
+  const shopName = shop
+    ? locale === "bn"
+      ? shop.name_bn
+      : shop.name_en
+    : tApp("name");
 
   return (
     <aside
@@ -39,9 +58,9 @@ export async function Sidebar({ locale, me }: { locale: Locale; me: Me }) {
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-primary)] text-white">
           <Receipt className="h-5 w-5" aria-hidden="true" />
         </div>
-        <div className="leading-tight">
-          <p className="text-base font-bold text-[var(--color-ink)]">{tApp("name")}</p>
-          <p className="text-xs text-[var(--color-muted-foreground)]">{tApp("tagline")}</p>
+        <div className="min-w-0 leading-tight">
+          <p className="truncate text-base font-bold text-[var(--color-ink)]">{shopName}</p>
+          <p className="truncate text-xs text-[var(--color-muted-foreground)]">{tApp("tagline")}</p>
         </div>
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Main">
@@ -56,9 +75,15 @@ export async function Sidebar({ locale, me }: { locale: Locale; me: Me }) {
         ))}
       </nav>
       <div className="border-t border-[var(--color-border)] px-4 py-3">
-        <p className="text-xs text-[var(--color-muted-foreground)]">
-          {tApp("demoBadge")} · v0.1
-        </p>
+        {shop?.is_demo ? (
+          <p className="text-xs text-[var(--color-muted-foreground)]">
+            {tApp("demoBadge")} · {tApp("version", { version: APP_VERSION })}
+          </p>
+        ) : (
+          <p className="text-xs text-[var(--color-muted-foreground)]">
+            {tApp("version", { version: APP_VERSION })}
+          </p>
+        )}
       </div>
     </aside>
   );

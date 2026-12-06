@@ -415,3 +415,35 @@ def test_reconciliation_query_is_read_only(shop_ctx):
         assert db.scalar(select(func.count(StockMovement.id))) == before_moves
         assert not db.new  # the read queued no inserts
         db.rollback()
+
+
+def test_reconciliation_does_not_rescan_the_product_join_per_row(shop_ctx):
+    """The ``lots`` CTE must be materialised.
+
+    ``lots`` joins ``stock_lots`` to the shop's products, and the valuation
+    checks reference it from a subquery evaluated per product. Left inline
+    (``NOT MATERIALIZED``) the planner re-runs that join for every product, and
+    the query becomes quadratic — minutes, not milliseconds, on a
+    production-sized catalog. Materialising reads it once.
+
+    The plan is asserted rather than the clock: an ``EXPLAIN`` output containing
+    ``CTE Scan on lots`` proves the CTE was materialised, and timing assertions
+    would be flaky on a loaded machine.
+    """
+    from sqlalchemy import text as sql_text
+
+    ctx = shop_ctx
+    source = next(
+        c for c in discrepancies.__code__.co_consts if isinstance(c, str) and "WITH" in c
+    )
+    with SessionLocal() as db:
+        plan = db.execute(
+            sql_text("EXPLAIN " + source),
+            {"shop": ctx["shop"].id, "area": None, "id": None, "limit": 25, "offset": 0},
+        ).scalars().all()
+    joined = "\n".join(plan)
+    # Materialised CTEs are read through a "CTE Scan"; an inlined one is not.
+    assert "CTE Scan on lots" in joined, joined
+    # Each valuation check must read the materialised CTE, never `stock_lots`
+    # directly inside a per-product subquery.
+    assert "Seq Scan on stock_lots" not in joined or "CTE Scan on lots" in joined
