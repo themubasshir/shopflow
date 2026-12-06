@@ -98,6 +98,52 @@ grant owner   (is_system=True): ['sales:custom_item', 'sales:price_override']
 granted to non-system roles: 0
 ```
 
+### That verification was initially vacuous
+
+`granted to non-system roles: 0` proves nothing on its own, because neither
+catalog contains a single non-system role (the prod-shaped copy: 3 roles; the
+larger seeded copy: 1,970 — all `is_system`). The revoke had nothing to act on,
+and a broken revoke would have reported the same zero. This is the same class of
+defect found in the reconciliation opening-scope check (§2a of the
+reconciliation report).
+
+The revoke was therefore proven by **seeding the vulnerable case**: a role
+literally coded `owner` with `is_system = false` on a shop that does not already
+define one, plus a non-system `manager`, an unrelated non-system role, and a
+system `owner` — all holding both 4B permissions — on a downgraded database,
+then upgrading.
+
+| Role | Before upgrade | After upgrade |
+|---|---|---|
+| non-system `owner` | `catalog:read`, `sales:custom_item`, `sales:price_override` | **`catalog:read`** |
+| non-system `manager` | `catalog:read`, `sales:custom_item`, `sales:price_override` | **`catalog:read`** |
+| non-system `stockroom` | `catalog:read`, `sales:custom_item`, `sales:price_override` | unchanged |
+| system `owner` | `catalog:read`, `sales:custom_item`, `sales:price_override` | unchanged |
+
+So the revoke removes exactly the two grants from exactly the non-system roles
+with a privileged code, leaves other permissions intact, and does not touch
+system roles or non-privileged custom roles.
+
+`scripts/reconcile_4c.py` now prints the revoke population size and states
+explicitly when a database cannot demonstrate it, so the zero can no longer be
+read as a pass on an empty set.
+
+`tests/test_opening_migration.py` pins the behaviour permanently. It seeds two
+throwaway shops — one carrying a non-system `owner`, `manager` and an unrelated
+`stockroom`; the other carrying a system `owner` — gives all four the 4B
+permissions, calls the migration's revoke directly, and asserts:
+
+- the non-system `owner` and `manager` lose both grants;
+- the system `owner` keeps them;
+- the unrelated `stockroom` role is byte-identical before and after;
+- `catalog:read` survives on the stripped roles;
+- a role holding *only* the two grants ends with `[]`, never `NULL` (a NULL
+  permissions array would break every permission check on that role);
+- a second run is a no-op.
+
+Neutering the revoke (`WHERE false`) makes two of those tests fail, so they are a
+guard rather than a decoration.
+
 ### Deliberately not reversed
 
 Downgrade does **not** re-grant. A symmetric rollback would restore an

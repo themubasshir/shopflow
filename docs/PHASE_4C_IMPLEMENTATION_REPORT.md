@@ -337,15 +337,30 @@ grants check and index sizes.
   `/inventory/opening` returns `OpeningStockResult` **with** `batches`
 - `/shop` returns the configured identity
 
-Full suite: **288 passed** on the production-shaped restore.
+`tests/test_opening_migration.py` — **3 tests**, pinning the Phase 4B grant
+revoke, which no existing dataset can demonstrate because none contains a
+non-system role at all:
+
+- a non-system role literally coded `owner` or `manager` loses
+  `sales:price_override` and `sales:custom_item`
+- a system `owner` and an unrelated non-system role keep them
+- `catalog:read` survives the revoke; a role holding only the two grants ends
+  with `[]`, not `NULL`
+- the revoke is idempotent
+
+The tests run inside a transaction that is rolled back, so they leave nothing in
+a shared database, and they load the migration by file path (`alembic/versions`
+is not an importable package). Neutering the revoke makes 2 of the 3 fail.
+
+Full suite: **291 passed** on the production-shaped restore.
 
 A note on the suite's behaviour against a restored catalog: `test_medex.py` and
 `test_medex_bulk.py` purge with `DELETE FROM products WHERE sku LIKE 'MED-%'`,
 which matches 21,714 of the 21,893 imported products. That is a pre-existing
 test-isolation defect, out of scope here, recorded in
 `docs/PHASE_4C_INVENTORY_RECONCILIATION.md` §7. Phase 4C's fixtures avoid the
-prefix, and the suite passes both on a fresh restore (288 passed) and on a
-database carrying a completed opening-suite run (288 passed).
+prefix, and the suite passes both on a fresh restore (291 passed) and on a
+database carrying a completed opening-suite run (291 passed — see §12).
 
 ### Browser
 
@@ -402,6 +417,20 @@ Results:
 | `returns-e2e.mjs` | 2/2 pass, refunds and supplier credit reconcile |
 | `printing-e2e.mjs` | queue + agent, ESC/POS bit-identical to PDF |
 
+### Verification scripts
+
+Two harnesses are tracked so the claims in these reports can be re-derived rather
+than trusted:
+
+| Script | Purpose |
+|---|---|
+| `scripts/rehearse_4c_migration.py` | timed downgrade → upgrade on a prod-shaped copy; index sizes; search timings before/after; grant check |
+| `scripts/reconcile_4c.py` | ledger-vs-projection, negative stock, untracked stock, batch drift, purchasing side-effects, and the 4B grant state |
+| `scripts/verify_opening.py` | boots API + web, runs `opening-e2e.mjs`, then re-checks the database for side-effects |
+
+Both refuse `shopflow_dev`, `shopflow_prod` and `postgres` by name and read
+`DATABASE_URL`.
+
 ### A production-scale defect found by running at production scale
 
 The returns suite passed on `shopflow_dev` but hung on the production-shaped
@@ -443,18 +472,25 @@ shared row schema is named `OpeningImportRow-Output` by the generator.
 
 ## 11. Reconciliation
 
-See `docs/PHASE_4C_INVENTORY_RECONCILIATION.md`. Headline: across the
-production-shaped rehearsal copy and the test database, **zero** products with
-Phase 4C opening movements disagree with the ledger, zero negative
-physical/saleable balances, zero untracked products holding stock, and zero
-medicines whose batch sum disagrees with the projection.
+See `docs/PHASE_4C_INVENTORY_RECONCILIATION.md`. Headline: on the
+production-shaped rehearsal copy, **zero** unexpected projection mismatches in
+the opening-scoped population (169 products), zero negative physical/saleable
+balances, zero untracked products holding stock, and zero medicines whose batch
+sum disagrees with the projection.
 
-One pre-existing row, `DELGUARD-1`, predates this phase: an `opening` movement
-with `reference_type='test'` from 2025-11-20 whose projection reads 0 against a
-ledger of 1. No Phase 4C code path created it, no Phase 4C product has the same
-shape, and the source test no longer exists in the tree. It is reported as a
-pre-existing data defect, not fixed here — correcting a projection row outside a
-count operation is exactly what this phase forbids.
+One pre-existing row, `DELGUARD-1`, is in that population: an `opening` movement
+with `reference_type='test'` dated 2026-11-20, created in the same instant as its
+product, whose projection reads 0 against a ledger of 1. It is a leftover
+delete-guard fixture from before this phase, no Phase 4C code path can create
+that shape, and the checker lists it as `(pre-existing, known)` rather than
+letting it fail the run. It is reported, not fixed — correcting a projection row
+outside a count operation is exactly what this phase forbids.
+
+The reconciliation checker was itself validated with injected corruption: a
+mismatch on an ordinary product and a mismatch on a product inside the opening
+population both fail it (exit 1), and reverting both returns it to green. That
+negative control also caught a first version whose opening-scope predicate was
+vacuously empty; see §2a of the reconciliation report.
 
 ---
 

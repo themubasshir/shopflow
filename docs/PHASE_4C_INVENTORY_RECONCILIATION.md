@@ -5,8 +5,8 @@ immediately before Phase 4C (`b4f7c2d9e6a1` applied). This is the
 production-shaped copy: 21,893 products, 21,722 `medicine_details`, 75 finalized
 invoices, 3 roles.
 
-Every number below is produced by
-`.local/reconcile_report.py` against that database. Nothing here is estimated.
+Every number below is produced by `scripts/reconcile_4c.py` against that
+database. Nothing here is estimated.
 
 ---
 
@@ -15,7 +15,9 @@ Every number below is produced by
 | Check | Result |
 |---|---|
 | Products whose projection disagrees with the ledger | **1** (pre-existing, §5) |
-| …among products that carry a Phase 4C opening movement | **0** |
+| …of which are *unexpected* (i.e. not the known legacy row) | **0** |
+| Products in the opening-scoped population | **169** |
+| Unexpected mismatches within that population | **0** |
 | Negative physical stock | **0** |
 | Negative saleable stock (`stock_on_hand − held`) | **0** |
 | Untracked products holding stock | **0** |
@@ -31,7 +33,8 @@ products: 21893
 stock_movements: 318 rows (175 opening)
 opening quantity posted: 2467.000
 projection != ledger: 1
-mismatches among opening-movement products: 0
+opening-scoped products: 169
+unexpected mismatches among opening-scoped products: 0
 negative physical/saleable: 0
 untracked products holding stock: 0
 medicines whose batches != projection: 0
@@ -42,6 +45,13 @@ invoices: 75
 grant manager (is_system=True): ['sales:custom_item', 'sales:price_override']
 grant owner (is_system=True): ['sales:custom_item', 'sales:price_override']
 granted to non-system roles: 0
+non-system roles with a privileged code (revoke population): 0
+NOTE: no non-system owner/manager role exists, so this database cannot
+demonstrate the 4B revoke; it is proven separately by seeding such a role
+(see the migration report).
+mismatch detail:
+    ('DELGUARD-1', 0.000, 1.000, 2026-11-20 17:06:42)  (pre-existing, known)
+RESULT: ok
 ```
 
 ---
@@ -54,10 +64,49 @@ is wrong, and the disagreement is invisible unless something compares them.
 
 `stock_movements` is append-only (enforced by
 `shopflow_reject_ledger_mutation`), so the *ledger* cannot drift. Only the
-projection can. The check is therefore: for every tracked product with a ledger
-history, `stock_on_hand` must equal `SUM(quantity)`. The one exception is
-reported below rather than repaired, because repairing a projection outside a
-count operation is exactly what this phase forbids.
+projection can. The check is therefore: for every tracked product,
+`stock_on_hand` must equal `coalesce(SUM(quantity), 0)` — the `coalesce` matters,
+because a product holding stock with *no* ledger rows at all is drift too, and an
+inner join would miss it. The one legacy exception is reported rather than
+repaired, because repairing a projection outside a count operation is exactly
+what this phase forbids.
+
+---
+
+## 2a. How these checks were themselves validated
+
+A green reconciliation report is only worth the negative case it can produce, so
+both directions were exercised on the restored copy:
+
+| Scenario | Expected | Observed |
+|---|---|---|
+| Clean restore | ok | `RESULT: ok`, exit 0 |
+| Projection of a product **with no ledger rows** bumped by 5 | fail | `RESULT: FAILED`, exit 1 |
+| Projection of a product **inside the opening population** bumped by 2 | fail | `RESULT: FAILED`, exit 1 |
+| Both reverted | ok | `RESULT: ok`, exit 0 |
+
+### A vacuous check that this found
+
+The first version scoped the phase-specific check to
+`stock_movements.reference_type = 'opening'`. On the pre-4C catalog that matches
+**zero** rows: of the 175 pre-existing `opening` movements, 174 carry a NULL
+`reference_type` and one carries `'test'`. Phase 4C introduced the `'opening'`
+reference value; it did not exist before. The report therefore printed
+"0 mismatches among opening-movement products" against an empty population — a
+check that could never fail.
+
+Two fixes, both visible above:
+
+1. The population is scoped by `movement_type = 'opening' OR
+   reference_type = 'opening'`, which covers both the legacy NULL rows and every
+   row this phase writes (4C sets both).
+2. The population size is printed. It is **169 products**, not 0, and a
+   `NOTE: no opening-scoped products` line fires if it ever falls to zero, so a
+   silently-empty check cannot masquerade as a pass again.
+
+The legacy row `DELGUARD-1` is *inside* that population (its movement is
+`opening`), which is why the phase check excludes known-preexisting SKUs
+explicitly and reports them separately.
 
 ---
 
@@ -107,10 +156,11 @@ valuation checks as unvalued inventory rather than a fabricated zero cost.
 ## 5. The one pre-existing mismatch
 
 ```
-sku:        DELGUARD-1
-projection: 0.000
-ledger:     1.000
-movement:   opening, reference_type='test', created 2025-11-20 17:06:42
+sku:          DELGUARD-1
+projection:   0.000
+ledger:       1.000
+movement:     movement_type='opening', reference_type='test',
+              quantity=1.000, created 2026-11-20 17:06:42
 ```
 
 This row predates Phase 4C. Evidence:
@@ -118,12 +168,19 @@ This row predates Phase 4C. Evidence:
 - It is present in the `shopflow_dev` dump taken before the Phase 4C migration
   was applied, and it survived the restore verbatim.
 - Its `reference_type` is `'test'`, not `'opening'`. Phase 4C writes
-  `reference_type='opening'` on every movement it creates.
+  `reference_type='opening'` on every movement it creates, and never `'test'`.
+- The product and its movement were created in the same instant
+  (2026-11-20 17:06:42), roughly two weeks before this phase's work — the
+  signature of a test fixture that wrote a product and an opening balance
+  together.
+- The SKU is `DELGUARD-1`; no Phase 4C code, test or script references
+  `DELGUARD`. It is a fixture for exercising delete/ledger guards.
+- It is inside the opening-scoped population (`movement_type='opening'`), which
+  is why the checker excludes known SKUs by name and lists them separately
+  rather than letting them fail the phase check.
 - No Phase 4C code path can produce a projection of 0 from a ledger of 1: the
   opening and count services both read the product under `lock_products` and
   write the projection in the same transaction as the movement.
-- The product's `created_at` (2025-11-20) is well before this phase.
-- No current test or script references `DELGUARD`.
 
 It is reported, not fixed. Correcting a stale projection by hand is precisely
 the operation this phase makes impossible through the API; if this product
@@ -174,8 +231,8 @@ This is a **pre-existing test-isolation problem**, not a Phase 4C defect, and it
 is out of scope for this phase. Phase 4C's own e2e fixtures originally collided
 with it by using `MED-` prefixes; those were renamed to the `P4C-` namespace, and
 with that change the full suite passes on a database that already contains e2e
-residue (verified: `288 passed` against a DB carrying a completed opening-suite
-run).
+residue (verified: `291 passed` against a DB carrying a completed opening-suite
+run — the ordering that matters, since it is the sequence a repeat run sees).
 
 Recommendation for a follow-up phase: give the medex purge a SKU prefix that the
 importer actually owns (`MED-IMP-` or an `import_run_id` foreign key), rather
@@ -185,17 +242,29 @@ than a prefix broad enough to match the production catalog.
 
 ## 8. How to reproduce
 
+`scripts/reconcile_4c.py` is tracked, so these numbers can be regenerated from
+any database in the same shape. It refuses `shopflow_dev`, `shopflow_prod` and
+`postgres` by name.
+
 ```bash
-# 1. Restore the pre-4C snapshot into a disposable database.
-createdb -h 127.0.0.1 -p 55432 -U shopflow_super -O shopflow_app shopflow_test
-pg_restore -h 127.0.0.1 -p 55432 -U shopflow_super -d shopflow_test \
-  --no-owner --no-privileges .local/rehearsal/shopflow_dev-pre-4c.dump
+# 1. Start a disposable cluster (any port), then restore a pre-4C backup.
+createdb -h 127.0.0.1 -p 55432 -U <superuser> -O <app_user> shopflow_test
+pg_restore -h 127.0.0.1 -p 55432 -U <superuser> -d shopflow_test \
+  --no-owner --no-privileges pre-4c.dump
 
 # 2. Apply the migration.
 cd apps/api
-DATABASE_URL=postgresql+psycopg://shopflow_super@127.0.0.1:55432/shopflow_test \
+DATABASE_URL=postgresql+psycopg://<app_user>@127.0.0.1:55432/shopflow_test \
   python -m alembic upgrade head
 
-# 3. Reconcile.
-python ../../.local/reconcile_report.py shopflow_test
+# 3. Reconcile (from the repo root).
+DATABASE_URL=postgresql+psycopg://<app_user>@127.0.0.1:55432/shopflow_test \
+  python scripts/reconcile_4c.py
 ```
+
+Exit code is 0 only when every invariant holds. The single known pre-existing
+row is listed as `(pre-existing, known)` and does not fail the run; any *other*
+projection mismatch does.
+
+The migration rehearsal in `scripts/rehearse_4c_migration.py` follows the same
+`DATABASE_URL` convention and the same refusal list.
