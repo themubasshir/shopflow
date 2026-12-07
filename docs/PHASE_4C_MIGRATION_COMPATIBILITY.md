@@ -4,8 +4,11 @@ Revision: **`b4f7c2d9e6a1`** (`opening_stock_and_medicine_search`)
 Parent: `c7d1e4f2a9b3` — single Alembic head.
 
 Verified on a production-shaped restore (21,893 products, 21,722
-`medicine_details`, 3 roles, 75 invoices) on a disposable PostgreSQL 17 cluster.
-Production runs PostgreSQL 14.24; the migration avoids all PG15+ syntax.
+`medicine_details`, 3 roles, 75 invoices) on a disposable PostgreSQL 17 cluster,
+**and re-verified on a real PostgreSQL 14.24 server** — the same version
+production runs. The PG14 run walked the documented chain
+`b4f7c2d9e6a1` → `c7d1e4f2a9b3` → `e5a7b8c9d0e1` and back up, fingerprinting
+counts *and* content checksums at every stop (§6a).
 
 ---
 
@@ -19,7 +22,7 @@ Production runs PostgreSQL 14.24; the migration avoids all PG15+ syntax.
 | Requires exclusive lock | No — `SHARE` lock for the index build only |
 | Requires backfill | No |
 | Reversible | Yes, except the deliberate grant revoke |
-| PG14-compatible SQL | Yes |
+| PG14-compatible SQL | Yes — executed on PostgreSQL 14.24, see §6a |
 | Single head | Yes |
 
 The migration does exactly three things:
@@ -216,6 +219,66 @@ plan contains `CTE Scan on lots`, so the inline form cannot return unnoticed.
 
 ---
 
+## 6a. PostgreSQL 14.24 verification
+
+The rehearsal cluster was PostgreSQL 17; production is 14.24. "The SQL avoids
+PG15+ syntax" was an inspection claim, not evidence, so the chain was re-run on
+an actual 14.24 server.
+
+Setup: the official EDB 14.24 Windows binaries were installed into
+`.local/pg14/`, a throwaway cluster initialised on port 55433, and the
+production-shaped dump loaded into it. Because PG14's `pg_restore` cannot read a
+PG17 archive (format 1.16), the dump was staged in PG17 and re-emitted as plain
+SQL, with the one PG17-only session GUC (`SET transaction_timeout = 0`) removed.
+Everything else loaded cleanly with `ON_ERROR_STOP=1`.
+
+`scripts/verify_migration_chain.py` then walked the chain and compared a
+fingerprint at every stop. The fingerprint is per-table row counts **plus** an
+`md5` over the ordered contents of the columns that matter — so a column that
+was dropped and recreated with a default would show up, which counts alone would
+miss.
+
+```text
+server:   PostgreSQL 14.24, compiled by Visual C++ build 1944, 64-bit
+start revision: b4f7c2d9e6a1
+
+after downgrade -> e5a7b8c9d0e1: revision=e5a7b8c9d0e1
+  counts preserved:   True
+  contents preserved: True
+after upgrade -> c7d1e4f2a9b3: revision=c7d1e4f2a9b3
+  counts preserved:   True
+  contents preserved: True
+after upgrade -> b4f7c2d9e6a1: revision=b4f7c2d9e6a1
+  counts preserved:   True
+  contents preserved: True
+
+head grant state restored: True
+4C indexes present: 6 of 6
+pg_trgm installed: True
+counts_identical: True
+contents_identical: True
+```
+
+Counts held at every stop: products 21,893 · medicine_details 21,722 ·
+product_units 21,894 · roles 3 · invoices 75 · invoice_items 143 · payments 77 ·
+stock_movements 318 · medicine_batches 6 · suppliers 1.
+
+Two subtleties the script handles explicitly:
+
+* **Role grants are tracked separately.** The 4B downgrade legitimately strips
+  the two 4B grants at the intermediate stop, so a per-stop permission
+  comparison would fail on by-design behaviour. The check that matters is that
+  the head grant state is restored exactly on the way back up — it is, and the
+  intermediate divergence is reported as information rather than as a failure.
+* **Indexes are checked at head**, both that all six exist and that `pg_trgm`
+  is installed — a chain that "succeeds" while silently skipping an index would
+  otherwise pass.
+
+The disposable PG14 cluster was torn down afterwards. No production system was
+contacted at any point.
+
+---
+
 ## 7. Deployment and rollback
 
 ### Deploy
@@ -258,10 +321,23 @@ the append-only trigger will reject it, by design.
 
 ## 8. Reproduction
 
+Timing rehearsal (PG17 cluster):
+
 ```bash
 cd apps/api
 DATABASE_URL=postgresql+psycopg://shopflow_super@127.0.0.1:55432/shopflow_test \
   PYTHONPATH=. python ../../scripts/rehearse_4c_migration.py
 ```
 
-The harness refuses to run against `shopflow_dev`, `shopflow_prod` or `postgres`.
+Chain + data-preservation check, on any server (this is what §6a ran on PG14):
+
+```bash
+cd apps/api
+DATABASE_URL=postgresql+psycopg://shopflow_super@127.0.0.1:55433/shopflow_pg14 \
+  PYTHONPATH=. python ../../scripts/verify_migration_chain.py
+```
+
+It exits non-zero unless every stop preserves counts *and* contents, the head
+grant state is restored, all six indexes exist, and `pg_trgm` is installed.
+
+Both harnesses refuse `shopflow_dev`, `shopflow_prod` and `postgres` by name.

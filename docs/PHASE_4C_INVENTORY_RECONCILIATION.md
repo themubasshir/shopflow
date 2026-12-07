@@ -208,35 +208,83 @@ independently reports `non_system_privileged_roles: 0` and
 
 ---
 
-## 7. A pre-existing test-isolation defect found during this work
+## 7. A test-isolation defect found during this work — fixed in the release gate
 
 Worth recording because it nearly caused a false report.
 
-`tests/test_medex.py` and `tests/test_medex_bulk.py` purge fixtures with
+`tests/test_medex.py` and `tests/test_medex_bulk.py` used to purge fixtures with
 `DELETE FROM products WHERE sku LIKE 'MED-%'`. In a database seeded from the
 production catalog, **21,714 of 21,893 products match that pattern** — the MedEx
 import names its SKUs `MED-<slug>-<id>`. Running the medex module therefore
-deletes almost the entire imported catalog from `shopflow_test`, and the purge's
-`DELETE FROM medicine_batches` trips the append-only ledger trigger as soon as
-any of those products has stock history.
+deleted almost the entire imported catalog from `shopflow_test`, and the purge's
+`DELETE FROM medicine_batches` tripped the append-only ledger trigger as soon as
+any of those products had stock history. It also ran a bare
+`DELETE FROM medicine_catalog_staging`, which removed all 21,714 staging rows.
 
-Two consequences:
+Two consequences were observed:
 
-1. The purge cannot succeed against a catalog that has stock (the trigger
-   fires), which is what produced the 23 errors seen on a reused test database.
-2. It silently narrows the database to ~179 products, which is why the first
+1. The purge could not succeed against a catalog that has stock (the trigger
+   fires), which produced 23 errors on a reused test database.
+2. It silently narrowed the database to ~179 products, which is why one early
    reconciliation pass read 585 products instead of 21,893.
 
-This is a **pre-existing test-isolation problem**, not a Phase 4C defect, and it
-is out of scope for this phase. Phase 4C's own e2e fixtures originally collided
-with it by using `MED-` prefixes; those were renamed to the `P4C-` namespace, and
-with that change the full suite passes on a database that already contains e2e
-residue (verified: `291 passed` against a DB carrying a completed opening-suite
-run — the ordering that matters, since it is the sequence a repeat run sees).
+This was a pre-existing test-isolation problem, not a Phase 4C defect. **It has
+since been fixed** as a release blocker, because a test suite that destroys a
+production-shaped database is not something to carry into a deploy.
 
-Recommendation for a follow-up phase: give the medex purge a SKU prefix that the
-importer actually owns (`MED-IMP-` or an `import_run_id` foreign key), rather
-than a prefix broad enough to match the production catalog.
+### The fix
+
+The tests no longer identify fixtures by shape. Everything they create lives
+under a run-scoped `MedicineCatalogSource` (`code = test-medex-<random>`), and
+cleanup deletes exactly that source id plus the products its staging rows
+link to via `MedicineCatalogStaging.linked_product_id` — an explicit foreign
+key, not a name pattern. `promote_batch` gained an optional `source=` argument
+so the bulk importer can be pointed at a test source without touching the real
+one.
+
+`tests/medex_isolation.py` holds the helpers, and two guarantees they carry:
+
+* `guard_disposable()` refuses to run destructive cleanup unless
+  `current_database()` is exactly `shopflow_test` — fail closed.
+* `purge_source()` refuses to delete a product that has stock movements, rather
+  than tripping the append-only trigger.
+
+`tests/test_medex_cleanup_isolation.py` pins the behaviour with five tests:
+unrelated `MED-…` products survive a purge, unrelated staging rows survive,
+owned rows *are* removed, a product with ledger history is refused, and the
+database guard rejects `shopflow_prod`/`postgres`.
+
+### Verification
+
+On a fresh restore of the production-shaped catalog (21,893 products, 21,714
+`MED-` products, 21,714 staging rows, 21,722 medicine details), the three MedEx
+modules were run **twice**:
+
+| After | products | MED- | staging | medicine details | leaked rows |
+|---|---|---|---|---|---|
+| fresh restore | 21,893 | 21,714 | 21,714 | 21,722 | — |
+| run 1 (28 passed) | 21,893 | 21,714 | 21,714 | 21,722 | 0 |
+| run 2 (28 passed) | 21,893 | 21,714 | 21,714 | 21,722 | 0 |
+
+The old implementation was confirmed destructive by running its exact
+statements inside a rolled-back transaction: `DELETE FROM
+medicine_catalog_staging` removed **21,714** rows, and the four product deletes
+took the catalog from 21,893 products to **179**.
+
+A related real defect surfaced only *because* the catalog was no longer wiped:
+`find_match_candidates` loads at most 5,000 medicines from a shop before
+comparing identity keys, so on a 21k catalog a newly created product can fall
+outside that window and never be offered as a candidate. That is a matching
+behaviour question, out of scope here; the affected test now runs against its
+own empty shop, and the 5,000-row cap is recorded as a follow-up below.
+
+### Follow-up still open
+
+`find_match_candidates`'s 5,000-row scan window predates the 21k catalog. On a
+real import it can miss genuine candidates for medicines that sort late. A
+follow-up phase should push the comparison into SQL (`medicine_key` components
+as indexed columns, or a trigram prefilter) rather than widening the Python
+scan.
 
 ---
 

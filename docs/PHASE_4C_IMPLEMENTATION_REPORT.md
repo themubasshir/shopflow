@@ -352,15 +352,17 @@ The tests run inside a transaction that is rolled back, so they leave nothing in
 a shared database, and they load the migration by file path (`alembic/versions`
 is not an importable package). Neutering the revoke makes 2 of the 3 fail.
 
-Full suite: **291 passed** on the production-shaped restore.
+Full suite: **296 passed** on the production-shaped restore.
 
-A note on the suite's behaviour against a restored catalog: `test_medex.py` and
-`test_medex_bulk.py` purge with `DELETE FROM products WHERE sku LIKE 'MED-%'`,
-which matches 21,714 of the 21,893 imported products. That is a pre-existing
-test-isolation defect, out of scope here, recorded in
-`docs/PHASE_4C_INVENTORY_RECONCILIATION.md` §7. Phase 4C's fixtures avoid the
-prefix, and the suite passes both on a fresh restore (291 passed) and on a
-database carrying a completed opening-suite run (291 passed — see §12).
+The MedEx test modules no longer purge by SKU pattern. They were the one
+destructive hazard in this suite: `DELETE FROM products WHERE sku LIKE 'MED-%'`
+matches 21,714 of the 21,893 imported products, and a bare
+`DELETE FROM medicine_catalog_staging` removed every staging row. Fixtures are
+now owned by a run-scoped source and cleaned by owner id, so the suite runs
+twice against a production-shaped catalog without changing a single imported
+row. Details and the before/after counts are in
+`docs/PHASE_4C_INVENTORY_RECONCILIATION.md` §7; the regression tests are
+`tests/test_medex_cleanup_isolation.py` (5 tests).
 
 ### Browser
 

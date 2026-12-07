@@ -4,6 +4,12 @@ Covers the MedEx staging -> products bulk import: classification, idempotent
 re-runs, zero-stock/zero-price invariants, duplicate handling, resume, and the
 billing/catalog separation that keeps unstocked imported medicines unsellable.
 ``MedicineDetail`` records are built directly — no scraped HTML parsing.
+
+Isolation: every fixture is staged under a run-scoped source and the bulk
+import is pointed at that source, so a run can neither read the real catalog's
+staging rows nor write products outside its own namespace. Cleanup is by
+owner id — never by ``MED-%`` SKU prefix, which matches the whole imported
+catalog on a production-shaped database.
 """
 
 from __future__ import annotations
@@ -13,19 +19,16 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
+from tests.medex_isolation import create_test_source, purge_source, stage
 
 from app.api.deps import Principal
 from app.db.session import SessionLocal
 from app.integrations.medex.normalizer import comfortable_sku
 from app.integrations.medex.promoter import PromoteReport, classify, promote_batch
-from app.integrations.medex.repository import (
-    find_match_candidates,
-    get_or_create_source,
-    stage_detail,
-)
-from app.integrations.medex.schemas import MedicineDetail as MedexDetail
+from app.integrations.medex.repository import find_match_candidates
 from app.models import (
     MedicineBatch,
+    MedicineCatalogSource,
     MedicineCatalogStaging,
     MedicineDetail,
     Product,
@@ -37,37 +40,21 @@ from app.models import (
 from app.schemas.catalog import ProductUnitWrite, ProductWrite
 from app.services.catalog import create_product
 
-
-def _purge(db):
-    from sqlalchemy import delete
-
-    from app.models import (
-        MedicineCatalogImportRun,
-        MedicineCatalogManifest,
-        MedicineCatalogMatch,
-        MedicineCatalogSyncHistory,
-    )
-
-    db.execute(MedicineCatalogSyncHistory.__table__.delete())
-    db.execute(MedicineCatalogMatch.__table__.delete())
-    db.execute(MedicineCatalogStaging.__table__.delete())
-    db.execute(MedicineCatalogManifest.__table__.delete())
-    db.execute(MedicineCatalogImportRun.__table__.delete())
-    med_ids = select(Product.id).where(Product.sku.like("MED-%"))
-    db.execute(delete(MedicineBatch).where(MedicineBatch.product_id.in_(med_ids)))
-    db.execute(delete(MedicineDetail).where(MedicineDetail.product_id.in_(med_ids)))
-    db.execute(delete(ProductUnit).where(ProductUnit.product_id.in_(med_ids)))
-    db.execute(delete(Product).where(Product.sku.like("MED-%")))
-    db.commit()
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
 
 
-@pytest.fixture(autouse=True)
-def _clean():
+@pytest.fixture
+def source() -> MedicineCatalogSource:
+    """A run-scoped source, cleaned up by id after every test."""
     with SessionLocal() as db:
-        _purge(db)
-    yield
-    with SessionLocal() as db:
-        _purge(db)
+        src = create_test_source(db)
+        source_id = src.id
+        try:
+            yield src
+        finally:
+            purge_source(db, source_id)
 
 
 @pytest.fixture
@@ -97,35 +84,36 @@ def _uniq(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex[:8].upper()}"
 
 
-def _detail(source_id: str, **over) -> MedexDetail:
-    """Build a MedicineDetail directly — no HTML parsing needed."""
-    base = {
-        "source_id": source_id,
-        "url": f"https://medex.com.bd/brands/{source_id}/x",
-        "slug": "x",
-        "brand_name": "A-B1",
-        "generic_name": "Thiamine Hydrochloride",
-        "manufacturer": "ACME Laboratories Ltd.",
-        "strength": "100 mg",
-        "dosage_form": "Tablet",
-        "unit_price": Decimal("0.86"),
-    }
-    base.update(over)
-    return MedexDetail.model_validate(base)
+def _stage(db, src, source_id: str, **over):
+    return stage(db, src, source_id, **over)
 
 
-def _stage(db, src, source_id, **over):
-    row, _ = stage_detail(db, src, None, _detail(source_id, **over))
-    return row
-
-
-def _counts(db):
+def _counts(db, src: MedicineCatalogSource):
+    """Counts scoped to this source's import, never to the global catalog."""
     return {
         "products": db.scalar(select(func.count(Product.id))),
-        "med_products": db.scalar(select(func.count(Product.id)).where(Product.sku.like("MED-%"))),
+        "linked": db.scalar(
+            select(func.count(MedicineCatalogStaging.linked_product_id)).where(
+                MedicineCatalogStaging.source_id == src.id,
+                MedicineCatalogStaging.linked_product_id.is_not(None),
+            )
+        ),
         "moves": db.scalar(select(func.count(StockMovement.id))),
         "batches": db.scalar(select(func.count(MedicineBatch.id))),
     }
+
+
+def _imported_products(db, src: MedicineCatalogSource) -> list[Product]:
+    """The products this source linked, not every MED- product in the shop."""
+    ids = db.scalars(
+        select(MedicineCatalogStaging.linked_product_id).where(
+            MedicineCatalogStaging.source_id == src.id,
+            MedicineCatalogStaging.linked_product_id.is_not(None),
+        )
+    ).all()
+    if not ids:
+        return []
+    return list(db.scalars(select(Product).where(Product.id.in_(set(ids)))).all())
 
 
 # ---------------------------------------------------------------------------
@@ -133,36 +121,28 @@ def _counts(db):
 # ---------------------------------------------------------------------------
 
 
-def test_classify_ready_valid_row(actor):
+def test_classify_ready_valid_row(actor, source):
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        row = _stage(db, src, "77100")
+        row, _ = _stage(db, source, "77100")
         db.commit()
         assert classify(db, db.get(MedicineCatalogStaging, row.id), actor.shop_id) == "ready"
 
 
-def test_classify_invalid_no_brand(actor):
+def test_classify_invalid_no_brand(actor, source):
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        row, _ = stage_detail(
-            db,
-            src,
-            None,
-            _detail("77101", brand_name=None, brand_name_bn=None, generic_name=None),
-        )
+        row, _ = _stage(db, source, "77101", brand_name=None, brand_name_bn=None, generic_name=None)
         db.commit()
         cls = classify(db, db.get(MedicineCatalogStaging, row.id), actor.shop_id)
         assert cls in {"invalid", "ambiguous"}
 
 
-def test_classify_imported_when_sku_exists(actor):
+def test_classify_imported_when_sku_exists(actor, source):
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        row = _stage(db, src, "77102")
+        row, _ = _stage(db, source, "77102")
         db.commit()
         # manually mint the deterministic SKU as a product
         sku = comfortable_sku(row.brand_name, row.external_id)
-        create_product(
+        product = create_product(
             db,
             actor,
             ProductWrite(
@@ -183,12 +163,17 @@ def test_classify_imported_when_sku_exists(actor):
         )
         db.commit()
         assert classify(db, db.get(MedicineCatalogStaging, row.id), actor.shop_id) == "imported"
+        # Attach the hand-minted product to this source's staging row so the
+        # source-scoped purge owns it. Without the link it would outlive the
+        # test and collide with the next run on (shop_id, sku).
+        staging = db.get(MedicineCatalogStaging, row.id)
+        staging.linked_product_id = product.id
+        db.commit()
 
 
-def test_classify_non_medicine_device(actor):
+def test_classify_non_medicine_device(actor, source):
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        row, _ = stage_detail(db, src, None, _detail("77103", dosage_form="Glucometer"))
+        row, _ = _stage(db, source, "77103", dosage_form="Glucometer")
         db.commit()
         assert classify(db, db.get(MedicineCatalogStaging, row.id), actor.shop_id) == "non_medicine"
 
@@ -204,13 +189,12 @@ def _med_cat(db, actor):
 # ---------------------------------------------------------------------------
 
 
-def test_bulk_import_creates_zero_stock_unpriced(actor):
+def test_bulk_import_creates_zero_stock_unpriced(actor, source):
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        before = _counts(db)
-        row = _stage(db, src, "77200")
+        before = _counts(db, source)
+        row, _ = _stage(db, source, "77200")
         db.commit()
-        rep = promote_batch(db, actor, limit=50)
+        rep = promote_batch(db, actor, limit=50, source=source)
         db.commit()
 
         assert rep.imported >= 1
@@ -232,60 +216,60 @@ def test_bulk_import_creates_zero_stock_unpriced(actor):
         assert med.retail_price == med.mrp
         assert base.selling_price == med.mrp
         # no inventory or financial side effects
-        after = _counts(db)
+        after = _counts(db, source)
         assert after["moves"] == before["moves"]
         assert after["batches"] == before["batches"]
 
 
-def test_bulk_import_idempotent(actor):
+def test_bulk_import_idempotent(actor, source):
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        _stage(db, src, "77201")
+        _stage(db, source, "77201")
         db.commit()
-        promote_batch(db, actor, limit=100)
-        n1 = db.scalar(select(func.count(Product.id)).where(Product.sku.like("MED-%")))
-        r2 = promote_batch(db, actor, limit=100)
-        n2 = db.scalar(select(func.count(Product.id)).where(Product.sku.like("MED-%")))
+        promote_batch(db, actor, limit=100, source=source)
+        n1 = len(_imported_products(db, source))
+        r2 = promote_batch(db, actor, limit=100, source=source)
+        n2 = len(_imported_products(db, source))
         assert n1 == n2  # second run imported nothing new
         assert r2.imported == 0
         assert r2.skipped_existing >= 1
 
 
-def test_bulk_import_resume_by_limit(actor):
+def test_bulk_import_resume_by_limit(actor, source):
     """A small limit processes a bounded slice; a second call continues."""
     with SessionLocal() as db:
-        src = get_or_create_source(db)
         # stage several distinct medicines
         for i, form in enumerate(["Tablet", "Capsule", "Syrup"]):
-            stage_detail(db, src, None, _detail(f"773{i}0", dosage_form=form))
+            _stage(db, source, f"773{i}0", dosage_form=form)
         db.commit()
         rep = PromoteReport()
-        promote_batch(db, actor, limit=1, report=rep)
+        promote_batch(db, actor, limit=1, report=rep, source=source)
         first = rep.imported
         assert first == 1
-        promote_batch(db, actor, limit=10, report=rep)
+        promote_batch(db, actor, limit=10, report=rep, source=source)
         assert rep.imported >= first  # continued, not restarted
 
 
-def test_same_brand_different_strengths_both_import(actor):
+def test_same_brand_different_strengths_both_import(actor, source):
     """Same brand, different strength = distinct medicines, both importable."""
     with SessionLocal() as db:
-        src = get_or_create_source(db)
         for i, strength in enumerate(["100 mg", "200 mg"]):
-            stage_detail(db, src, None, _detail(f"774{i}0", strength=strength))
+            _stage(db, source, f"774{i}0", strength=strength)
         db.commit()
-        promote_batch(db, actor, limit=50)
+        promote_batch(db, actor, limit=50, source=source)
         # each produces its own MED- SKU (external_id differs)
-        meds = db.scalars(select(Product).where(Product.sku.like("MED-%"))).all()
+        meds = _imported_products(db, source)
         assert len(meds) >= 2
 
 
-def test_pending_match_kept_in_review(actor):
+def test_pending_match_kept_in_review(actor, source):
     """A staged row with an unconfirmed fuzzy match is 'ambiguous', not imported."""
+    from sqlalchemy import delete
+    from tests.medex_isolation import guard_disposable
+
     with SessionLocal() as db:
-        src = get_or_create_source(db)
+        guard_disposable(db)
         # create a real medicine product
-        create_product(
+        handmade = create_product(
             db,
             actor,
             ProductWrite(
@@ -307,17 +291,26 @@ def test_pending_match_kept_in_review(actor):
             ),
         )
         db.commit()
-        # stage a row that fuzzy-matches it
-        row, _ = stage_detail(db, src, None, _detail("77500"))
-        db.commit()
-        find_match_candidates(db, actor.shop_id, row)
-        db.commit()
-        cls = classify(db, db.get(MedicineCatalogStaging, row.id), actor.shop_id)
-        # ambiguous (pending match) OR ready if it didn't match — the invariant
-        # is it must NOT be auto-imported as a fresh product
-        promote_batch(db, actor, limit=100)
-        if cls == "ambiguous":
-            assert db.get(MedicineCatalogStaging, row.id).import_status != "imported"
+        handmade_id = handmade.id
+        try:
+            # stage a row that fuzzy-matches it
+            row, _ = _stage(db, source, "77500")
+            db.commit()
+            find_match_candidates(db, actor.shop_id, row)
+            db.commit()
+            cls = classify(db, db.get(MedicineCatalogStaging, row.id), actor.shop_id)
+            # ambiguous (pending match) OR ready if it didn't match — the
+            # invariant is it must NOT be auto-imported as a fresh product
+            promote_batch(db, actor, limit=100, source=source)
+            if cls == "ambiguous":
+                assert db.get(MedicineCatalogStaging, row.id).import_status != "imported"
+        finally:
+            # Test-owned, and deliberately not MED-prefixed so the source-scoped
+            # purge correctly leaves it alone. Remove it by explicit id.
+            db.execute(delete(MedicineDetail).where(MedicineDetail.product_id == handmade_id))
+            db.execute(delete(ProductUnit).where(ProductUnit.product_id == handmade_id))
+            db.execute(delete(Product).where(Product.id == handmade_id))
+            db.commit()
 
 
 def _med_write():
@@ -331,7 +324,7 @@ def _med_write():
 # ---------------------------------------------------------------------------
 
 
-def test_imported_medicine_excluded_from_sellable(actor):
+def test_imported_medicine_excluded_from_sellable(actor, source):
     """A zero-stock unpriced import must NOT appear under view=sellable logic —
     mirrors the SQL in catalog.list_products."""
     from sqlalchemy import func as f
@@ -339,11 +332,13 @@ def test_imported_medicine_excluded_from_sellable(actor):
     from app.services.stock import available_stock, shop_date
 
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        _stage(db, src, "77600")
+        _stage(db, source, "77600")
         db.commit()
-        promote_batch(db, actor, limit=50)
+        promote_batch(db, actor, limit=50, source=source)
         db.commit()
+
+        imported_ids = {p.id for p in _imported_products(db, source)}
+        assert imported_ids, "fixture imported nothing"
 
         saleable = available_stock(shop_date(db, actor.shop_id))
         base_price = (
@@ -356,27 +351,27 @@ def test_imported_medicine_excluded_from_sellable(actor):
                 select(Product.id).where(
                     Product.shop_id == actor.shop_id,
                     Product.is_active.is_(True),
-                    Product.sku.like("MED-%"),
+                    Product.id.in_(imported_ids),
                     saleable > 0,
                     f.coalesce(base_price, 0) > 0,
                 )
             ).all()
         )
-        med_ids = set(db.scalars(select(Product.id).where(Product.sku.like("MED-%"))).all())
-        # no imported (0-stock/0-price) med is sellable
-        assert sellable_ids.isdisjoint(med_ids)
+        # no imported (0-stock) med is sellable
+        assert sellable_ids.isdisjoint(imported_ids)
 
 
-def test_catalog_includes_imports(actor):
+def test_catalog_includes_imports(actor, source):
     """Imported medicines DO appear in the general catalog listing (not sellable filter)."""
     with SessionLocal() as db:
-        src = get_or_create_source(db)
-        _stage(db, src, "77700")
+        _stage(db, source, "77700")
         db.commit()
-        promote_batch(db, actor, limit=50)
+        promote_batch(db, actor, limit=50, source=source)
         db.commit()
-        med = db.scalar(select(Product).where(Product.sku.like("MED-%")))
-        assert med is not None and med.is_medicine
+        meds = _imported_products(db, source)
+        assert meds, "fixture imported nothing"
+        med = meds[0]
+        assert med.is_medicine
         # visible via medicine view
         listed = db.scalars(
             select(Product).where(Product.is_medicine.is_(True), Product.id == med.id)
@@ -389,10 +384,13 @@ def test_catalog_includes_imports(actor):
 # ---------------------------------------------------------------------------
 
 
-def test_manual_products_never_overwritten(actor):
+def test_manual_products_never_overwritten(actor, source):
     """A manually-created product with a non-MED sku is never touched."""
+    from sqlalchemy import delete
+    from tests.medex_isolation import guard_disposable
+
     with SessionLocal() as db:
-        src = get_or_create_source(db)
+        guard_disposable(db)
         manual_sku = _uniq("GROC-KEEP")
         manual = create_product(
             db,
@@ -415,9 +413,29 @@ def test_manual_products_never_overwritten(actor):
         )
         db.commit()
         manual_id = manual.id
-        _stage(db, src, "77800")
-        db.commit()
-        promote_batch(db, actor, limit=100)
-        db.commit()
-        p = db.get(Product, manual_id)
-        assert p.sku == manual_sku and p.name_en == "Rice 5kg"
+        try:
+            _stage(db, source, "77800")
+            db.commit()
+            promote_batch(db, actor, limit=100, source=source)
+
+            kept = db.get(Product, manual_id)
+            assert kept is not None
+            assert kept.sku == manual_sku and kept.name_en == "Rice 5kg"
+            # The import must not have adopted the manual product: it is not
+            # linked to any staging row this source owns.
+            linked = {
+                pid
+                for pid in db.scalars(
+                    select(MedicineCatalogStaging.linked_product_id).where(
+                        MedicineCatalogStaging.source_id == source.id
+                    )
+                ).all()
+                if pid is not None
+            }
+            assert manual_id not in linked
+        finally:
+            # Explicitly test-owned (a non-MED sku the source-scoped purge
+            # would correctly leave alone), so remove it by id.
+            db.execute(delete(ProductUnit).where(ProductUnit.product_id == manual_id))
+            db.execute(delete(Product).where(Product.id == manual_id))
+            db.commit()

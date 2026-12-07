@@ -42,6 +42,7 @@ from app.integrations.medex.normalizer import comfortable_sku
 from app.integrations.medex.repository import get_or_create_source
 from app.models import (
     MedicineCatalogMatch,
+    MedicineCatalogSource,
     MedicineCatalogStaging,
     Product,
 )
@@ -219,16 +220,21 @@ def promote_batch(
     *,
     limit: int = 500,
     report: PromoteReport | None = None,
+    source: MedicineCatalogSource | None = None,
 ) -> PromoteReport:
     """Import up to ``limit`` 'ready' staging rows, committing as one batch.
 
     Idempotent + resumable: rows already ``imported``/``matched``/SKU-existing
     are skipped, so a re-run continues where the last batch stopped. All
     classification counts accumulate into ``report`` across calls.
+
+    ``source`` defaults to the real MedEx source. Tests pass a run-scoped
+    source so their staging rows can never upsert over — or be purged from —
+    the production catalog's rows.
     """
     principal.require_write("catalog:write")
     report = report or PromoteReport()
-    src = get_or_create_source(db)
+    src = source if source is not None else get_or_create_source(db)
 
     rows = db.scalars(
         select(MedicineCatalogStaging)
